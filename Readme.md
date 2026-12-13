@@ -51,23 +51,20 @@ Bug fixes:
 
 [Yes](https://news.ycombinator.com/item?id=3067434)
 
-## Requirements
-
-- Go 1.4 or later
-
 ## Install
 
-**Latest release on Homebrew (OS X)**
+TextQL is no longer available from Homebrew's default formulae. To build from
+source, install Go and a C compiler (such as Clang or GCC). The SQLite driver
+requires cgo.
 
 ```bash
-brew install textql
+git clone https://github.com/dinedal/textql.git
+cd textql
+CGO_ENABLED=1 go install ./textql
 ```
 
-**Build from source**
-
-```bash
-go get -u github.com/dinedal/textql/...
-```
+The executable is installed in `GOBIN`, or in `$(go env GOPATH)/bin` if
+`GOBIN` is unset. Add that directory to your `PATH` if needed.
 
 ## Docker
 
