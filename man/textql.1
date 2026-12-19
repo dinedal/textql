@@ -1,79 +1,66 @@
-.\" generated with Ronn/v0.7.3
-.\" http://github.com/rtomayko/ronn/tree/0.7.3
-.
-.TH "TEXTQL" "1" "December 2015" "" ""
-.
+.\" generated with Ronn-NG/v0.9.1
+.\" http://github.com/apjanke/ronn-ng/tree/0.9.1
+.TH "TEXTQL" "1" "December 2026" ""
 .SH "NAME"
-\fBtextql\fR \- execute queries on structured text
-.
+\fBtextql\fR \- run SQLite queries on delimited text
 .SH "SYNOPSIS"
-\fBtextql\fR [\fI\-save\-to path\fR] [\fI\-output\-file path\fR] [\fI\-output\-dlm delimter\fR] [\fI\-output\-header\fR] [\fI\-header\fR] [\fI\-dlm delimter\fR] [\fI\-source path\fR] [\fI\-sql sql_statements\fR] [\fI\-quiet\fR] [\fIpath\fR\.\.\.]
-.
-.br
-\fBtextql\fR \fI\-console\fR \fIpath\fR\.\.\.
-.
-.br
-.
+\fBtextql\fR [\fIoptions\fR] [[\fIname\fR:]\fIpath\fR \|\.\|\.\|\.]
 .SH "DESCRIPTION"
-\fBtextql\fR executes given statements in SQL on structured texts and returns the result\. SQL statements accepted by \fBtextql\fR are ANSI SQL compatible, and are executed against the data in the order provided\. No transformations are applied to the text files but are instead applied to a temporary view of the data\. Statements that insert data or modify the existing data will only have their effects visible in the output\.
-.
+\fBtextql\fR imports CSV, TSV or other delimited records into an in\-memory SQLite database and writes query results as CSV\. Put options before paths\. Files in a directory are loaded in filename order, without visiting subdirectories\.
 .P
-The argument list of the end is expected to be a list of paths which may or may not be specific files\. Each path is traversed for files that are then loaded as part of the database that \fBtextql\fR creates internally, and files are loaded without traversal\. Paths provided are not recursed\.
-.
+Piped input is loaded first as \fBstdin\fR\. Each file becomes a table named after its basename without the final extension\. Use \fBtable:path\fR to choose a table name\. Files sharing a table must have matching column names in the same order\.
 .P
-Each statement is then executed against \fBtextql\fR\'s internal database and the result, if any, is printed\. \fBINSERT\fR, \fBUPDATE\fR, \fBDELETE\fR or other side effecting statements do not effect the text files given as input, but instead modify the database internal to \fBtextql\fR\. Their result may be viewed via the output, presisting the database as is with \fB\-save\-to\fR or in a SQLite REPL with \fB\-\-console\fR
-.
+Without \fB\-header\fR, column names start at \fBc0\fR\. SQLite numeric affinity converts numeric\-looking fields to numbers\. Empty or whitespace\-only fields become NULL\. Short records are padded; extra fields and empty inputs are errors\.
 .P
-With no arguements, \fBtextql\fR will print a brief overview of it\'s usage\.
-.
-.SH "FILES"
-Structured text accepted by textql is any text file in a tabular format where each row of the table is on a single line, and each column is a section of the line delimited by a single character which is consistent throughout the file\. A common structured text format is CSV (RFC4180)\.
-.
+Use double quotes for SQL identifiers and single quotes for strings\. Simple queries can omit SELECT and FROM; the default table is the first input\. Statements run in order\. Changes affect the database, not the source files\. Only run trusted SQL: SQLite statements can access files\.
 .SH "OPTIONS"
-.
 .TP
-\fB\-console\fR
-After all statements are run, open SQLite3 REPL with this data
-.
+\fB\-sql\fR \fISQL\fR
+Run semicolon\-separated SQL statements\. Takes precedence over \fB\-sqlfile\fR\.
 .TP
-\fB\-dlm string\fR
-Input delimiter character between fields \-dlm=tab for tab, \-dlm=0x## to specify a character code in hex (default ",")
-.
+\fB\-sqlfile\fR \fIpath\fR
+Read SQL from a file\.
 .TP
 \fB\-header\fR
-Treat input files as having the first row as a header row
-.
+Use the first record of each input as column names\.
 .TP
-\fB\-output\-dlm string\fR
-Output delimiter character between fields \-output\-dlm=tab for tab, \-dlm=0x## to specify a character code in hex (default ",")
-.
+\fB\-dlm\fR \fIcharacter\fR
+Input delimiter: a single character, \fBtab\fR, or a UTF\-8 hex code such as \fB0x7c\fR for a vertical bar\. Defaults to comma\.
 .TP
-\fB\-output\-file file\fR
-Filename to write output to, if empty no output is written (default "stdout")
-.
+\fB\-output\-dlm\fR \fIcharacter\fR
+Output delimiter, using the same syntax and default as \fB\-dlm\fR\.
 .TP
 \fB\-output\-header\fR
-Display column names in output
-.
+Include column names in results\.
 .TP
-\fB\-quiet\fR
-Surpress logging
-.
+\fB\-output\-file\fR \fIpath\fR
+Write to a file instead of standard output\. An empty filename suppresses results without skipping statements\.
 .TP
 \fB\-pretty\fR
-Pretty print output
-.
+Print results as tables instead of CSV\.
 .TP
-\fB\-save\-to file\fR
-SQLite3 db is left on disk at this file
-.
+\fB\-save\-to\fR \fIpath\fR
+Save the database after executing SQL, replacing the destination database\. May be used without SQL\.
 .TP
-\fB\-sql string\fR
-SQL Statement(s) to run on the data
-.
+\fB\-console\fR
+Open the sqlite3 shell with the imported data, with or without SQL\. Needs sqlite3 on PATH and does not accept piped input\. Unless \fB\-save\-to\fR is specified, the database is deleted when the shell exits\.
+.TP
+\fB\-quiet\fR
+Suppress runtime diagnostics without changing the exit status\.
 .TP
 \fB\-version\fR
-Print version and exit
-.
-.SH "COPYRIGHT"
-textql is Copyright (C) 2015, 2016 Paul Bergeron \fIhttp://pauldbergeron\.com/\fR
+Print the version and exit\.
+.TP
+\fB\-help\fR
+Show usage and exit\.
+.SH "EXAMPLES"
+.nf
+printf \'6\en7\en\' | textql \-sql \'sum(c0)\'
+textql \-header \-sql \'select count(*) from sales\' sales:orders\.csv
+textql \-header \-dlm tab \-sqlfile report\.sql data\.tsv
+textql \-header \-save\-to orders\.db orders\.csv
+.fi
+.SH "EXIT STATUS"
+Zero on success, nonzero on failure\.
+.SH "SEE ALSO"
+sqlite3(1), \fIhttps://github\.com/dinedal/textql\fR
