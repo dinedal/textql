@@ -108,10 +108,22 @@ func Expand(sql, tableName string, resolves func(string) bool) string {
 		return sql
 	}
 	from := ` FROM "` + strings.ReplaceAll(tableName, `"`, `""`) + `"`
+	type probe struct {
+		start, end int
+		identifier string
+	}
+	var probes []probe
 	render := func(sites []site) string {
 		var out strings.Builder
 		copied := 0
+		remaining := probes
 		insert := func(at int, text string) {
+			for len(remaining) > 0 && remaining[0].start < at {
+				p := remaining[0]
+				out.WriteString(sql[copied:p.start])
+				out.WriteString(p.identifier)
+				copied, remaining = p.end, remaining[1:]
+			}
 			out.WriteString(sql[copied:at])
 			out.WriteString(text)
 			copied = at
@@ -134,10 +146,10 @@ func Expand(sql, tableName string, resolves func(string) bool) string {
 		if root >= 0 {
 			insert(root, from)
 		}
-		if out.Len() == 0 {
+		if out.Len() == 0 && len(remaining) == 0 {
 			return sql
 		}
-		out.WriteString(sql[copied:])
+		insert(len(sql), "")
 		return out.String()
 	}
 	if resolves == nil || len(nested) == 0 {
@@ -146,15 +158,31 @@ func Expand(sql, tableName string, resolves func(string) bool) string {
 
 	// Let SQLite resolve aliases, correlated references, rowid and schema
 	// changes before supplying any nested FROM. Never execute a probe.
-	plain := render(nil)
-	check := resolves
-	// Requoting can itself change generated column names or invalidate a
-	// SQLite string fallback. Only use strict probes if the expansion binds.
-	if strings.Contains(sql, `"`) && resolves(strictIdentifiers(render(nested))) {
-		check = func(query string) bool { return resolves(strictIdentifiers(query)) }
+	// A double-quoted name may silently become a string without FROM. Probe
+	// with strict quoting only where SQLite can bind it; preserve the spelling
+	// of string fallbacks and any expressions referenced by generated name.
+	if strings.Contains(sql, `"`) {
+		for pos, token := range sqlTokens(sql) {
+			if strings.HasPrefix(token, `"`) {
+				name := strings.ReplaceAll(token[1:len(token)-1], `""`, `"`)
+				quoted := "`" + strings.ReplaceAll(name, "`", "``") + "`"
+				probes = append(probes, probe{pos, pos + len(token), quoted})
+			}
+		}
+		if len(probes) > 0 && !resolves(render(nested)) {
+			all := probes
+			probes = probes[:0]
+			for _, p := range all {
+				probes = append(probes, p)
+				if !resolves(render(nested)) {
+					probes = probes[:len(probes)-1]
+				}
+			}
+		}
 	}
-	if check(plain) {
-		return plain
+	if resolves(render(nil)) {
+		probes = nil
+		return render(nil)
 	}
 	// Drop enclosing inputs first: otherwise an inner column can bind to an
 	// invented outer table, turning shorthand into a correlated subquery.
@@ -167,42 +195,16 @@ func Expand(sql, tableName string, resolves func(string) bool) string {
 		for _, i := range order {
 			at := nested[i].at
 			nested[i].at = -1
-			if !check(render(nested)) {
+			if !resolves(render(nested)) {
 				nested[i].at = at
 			}
 		}
 	}
-	expanded := render(nested)
-	if !check(expanded) {
-		return plain
+	if !resolves(render(nested)) {
+		nested = nil
 	}
-	return expanded
-}
-
-// SQLite can interpret an unbound double-quoted identifier as a string. Use
-// strict identifier quoting for preparation only; execute the original tokens.
-func strictIdentifiers(sql string) string {
-	if !strings.Contains(sql, `"`) {
-		return sql
-	}
-	var out strings.Builder
-	copied := 0
-	for pos, token := range sqlTokens(sql) {
-		if !strings.HasPrefix(token, `"`) {
-			continue
-		}
-		name := strings.ReplaceAll(token[1:len(token)-1], `""`, `"`)
-		out.WriteString(sql[copied:pos])
-		out.WriteByte('`')
-		out.WriteString(strings.ReplaceAll(name, "`", "``"))
-		out.WriteByte('`')
-		copied = pos + len(token)
-	}
-	if copied == 0 {
-		return sql
-	}
-	out.WriteString(sql[copied:])
-	return out.String()
+	probes = nil // Execute original SQL tokens, never the probe spelling.
+	return render(nested)
 }
 
 func constant(token string) bool {
