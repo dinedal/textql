@@ -48,9 +48,21 @@ func TestQueries(t *testing.T) {
 	success(t, file, "Ada Lovelace\nGrace Hopper\n", "-header", "-sql", `select "First Name" || ' ' || "Family Name" from stdin`)
 	success(t, file, "Ada Lovelace\nGrace Hopper\n", "-header", "-sql", `concat("First Name", ' ', "Family Name")`)
 	success(t, file, "+0000-00-01 00:00:00.000\n", "-header", "-sql", `select timediff('2026-01-02','2026-01-01') limit 1`)
-	query := fixture(t, "query.sql", "-- opening; note\nUPDATE stdin SET n = n+1; SELECT 'it''s;a', sum(n) FROM stdin;\n\n")
+	query := fixture(t, "query.sql", "\ufeff-- opening; note\nUPDATE stdin SET n = n+1; SELECT 'it''s;a', sum(n) FROM stdin;\n\n")
 	success(t, file, "it's;a,15\n", "-header", "-sqlfile", query)
 	success(t, file, "13\n", "-header", "-sqlfile", query, "-sql", "sum(n)")
+}
+
+func TestSubqueries(t *testing.T) {
+	file := fixture(t, "numbers.csv", "1\n2\n")
+	for _, query := range []string{
+		"select count(*) from stdin join (select 1)",
+		"select count(*) from stdin, (select 1)",
+		"select count(*) from (select *)",
+	} {
+		success(t, file, "2\n", "-sql", query)
+	}
+	success(t, file, "1\n1\n", "-sql", "select (select count(*) from (select 1)) from stdin")
 }
 
 func TestQuotedColumnNames(t *testing.T) {
@@ -98,6 +110,57 @@ func TestSavingWithoutOutput(t *testing.T) {
 	}
 }
 
+func TestSaveRequiresInputOrSQL(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "saved.db")
+	success(t, os.DevNull, "", "-save-to", path, "-sql", "create table t(n); insert into t values(42)")
+	for _, args := range [][]string{nil, {t.TempDir()}, {"-sql", "-- no statements\n; /* empty */"}} {
+		code, _, diag := invoke(t, os.DevNull, append([]string{"-save-to", path}, args...)...)
+		if code == 0 || !strings.Contains(diag, "without input or SQL") {
+			t.Fatalf("%q: exit %d, stderr %q", args, code, diag)
+		}
+	}
+	db, err := sql.Open("sqlite3", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var n int
+	if err := db.QueryRow("select n from t").Scan(&n); err != nil || n != 42 {
+		t.Fatalf("saved value = %d, error = %v", n, err)
+	}
+}
+
+func TestFailedQueryDoesNotSave(t *testing.T) {
+	file := fixture(t, "numbers.csv", "1\n2\n")
+	path := filepath.Join(t.TempDir(), "saved.db")
+	query := "select 1 union all select abs(-9223372036854775808); update numbers set c0=42"
+	code, out, diag := invoke(t, os.DevNull, "-save-to", path, "-output-file=", "-sql", query, file)
+	if code == 0 || out != "" || !strings.Contains(diag, "integer overflow") {
+		t.Fatalf("exit %d, stdout %q, stderr %q", code, out, diag)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("unexpected backup after failed query: %v", err)
+	}
+}
+
+func TestUnterminatedSQLPreservesOutput(t *testing.T) {
+	output := fixture(t, "report.csv", "original\n")
+	query := "select 1; select 'unfinished"
+	script := fixture(t, "query.sql", query)
+	for _, sql := range [][]string{{"-sql", query}, {"-sqlfile", script}} {
+		for _, style := range []string{"-pretty", "-pretty=false"} {
+			args := append([]string{"-output-file", output, style}, sql...)
+			code, _, diag := invoke(t, os.DevNull, args...)
+			if code == 0 || !strings.Contains(diag, "unterminated") {
+				t.Fatalf("%q: exit %d, stderr %q", args, code, diag)
+			}
+			if data, err := os.ReadFile(output); err != nil || string(data) != "original\n" {
+				t.Fatalf("output %q, error %v", data, err)
+			}
+		}
+	}
+}
+
 func TestConsoleWithoutSQL(t *testing.T) {
 	if _, err := exec.LookPath("sqlite3"); err != nil {
 		t.Skip("console integration needs the optional sqlite3 executable")
@@ -110,6 +173,10 @@ func TestConsoleWithoutSQL(t *testing.T) {
 		t.Fatalf("sqlite3 read %q: %v", got, err)
 	}
 	success(t, os.DevNull, "", "-header", "-console", file)
+	success(t, os.DevNull, "", "-console")
+	if code, _, diag := invoke(t, os.DevNull, "-console", "-save-to", path); code == 0 || !strings.Contains(diag, "without input or SQL") {
+		t.Fatalf("empty console backup: exit %d, stderr %q", code, diag)
+	}
 }
 
 func TestDiagnostics(t *testing.T) {
@@ -124,7 +191,7 @@ func TestDiagnostics(t *testing.T) {
 		{[]string{"-sqlfile", missing, file}, "missing"},
 		{[]string{"-sql", "*", empty}, "empty input"},
 		{[]string{"-sql", "select unknown", file}, "no such column"},
-		{[]string{"-sql", "select 'unterminated", file}, "unrecognized token"},
+		{[]string{"-sql", "select 'unterminated", file}, "unterminated"},
 		{[]string{"-sql", "select abs(-9223372036854775808)", file}, "overflow"},
 		{[]string{"-header", file}, "specify -sql"},
 	} {

@@ -29,7 +29,11 @@ type CSVInputOptions struct {
 func NewCSVInput(opts *CSVInputOptions) (*CSVInput, error) {
 	// Strip a UTF-8 BOM before CSV parsing, including before a quoted field.
 	source := bufio.NewReader(opts.ReadFrom)
-	if prefix, _ := source.Peek(3); string(prefix) == "\ufeff" {
+	prefix, err := source.Peek(3)
+	if err != nil && err != io.EOF {
+		return nil, err
+	}
+	if string(prefix) == "\ufeff" {
 		source.Discard(3)
 	}
 	reader := csv.NewReader(source)

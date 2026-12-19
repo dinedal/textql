@@ -23,7 +23,7 @@ func CleanPath(path string) (string, error) {
 
 // SplitSource separates a label:path argument without splitting a Windows drive.
 func SplitSource(source string) (label, path string) {
-	if filepath.VolumeName(source) != "" {
+	if filepath.IsAbs(source) && filepath.VolumeName(source) != "" {
 		return "", source
 	}
 	if label, path, ok := strings.Cut(source, ":"); ok {

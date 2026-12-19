@@ -88,7 +88,10 @@ func (opts options) execute(paths []string, stdin *os.File, stdout, stderr io.Wr
 		}
 		opts.sql = string(data)
 	}
-	queries := sqlparser.SplitStatements(opts.sql)
+	queries, err := sqlparser.SplitStatements(opts.sql)
+	if err != nil {
+		return err
+	}
 	if len(queries) == 0 && !opts.console && opts.saveTo == "" {
 		return errors.New("specify -sql, -sqlfile, -save-to or -console")
 	}
@@ -114,6 +117,7 @@ func (opts options) execute(paths []string, stdin *os.File, stdout, stderr io.Wr
 		return err
 	}
 	defer func() { err = errors.Join(err, db.Close()) }()
+	loaded := false
 	load := func(file *os.File, label string) error {
 		input, err := inputs.NewCSVInput(&inputs.CSVInputOptions{ReadFrom: file, HasHeader: opts.header, Separator: separator})
 		if err != nil {
@@ -125,6 +129,7 @@ func (opts options) execute(paths []string, stdin *os.File, stdout, stderr io.Wr
 		if err := db.LoadInput(input); err != nil {
 			return fmt.Errorf("%s: %w", file.Name(), err)
 		}
+		loaded = true
 		return nil
 	}
 	if piped {
@@ -141,6 +146,8 @@ func (opts options) execute(paths []string, stdin *os.File, stdout, stderr io.Wr
 		if err := opts.query(db, queries, stdout); err != nil {
 			return err
 		}
+	} else if !loaded && opts.saveTo != "" {
+		return errors.New("cannot save a database without input or SQL")
 	}
 	if !opts.console && opts.saveTo == "" {
 		return nil
@@ -233,20 +240,22 @@ func (opts options) query(db *storage.SQLite3Storage, queries []string, stdout i
 		}
 	}
 	for _, query := range queries {
-		if output == nil {
-			if _, err := db.Exec(query); err != nil {
-				return err
-			}
-			continue
-		}
 		rows, err := db.ExecuteSQLString(query)
 		if err != nil {
 			return err
 		}
-		if rows != nil {
-			if err := output.Show(rows); err != nil {
+		if rows == nil {
+			continue
+		}
+		if output == nil {
+			// Even discarded results can fail after the first row.
+			for rows.Next() {
+			}
+			if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 				return err
 			}
+		} else if err := output.Show(rows); err != nil {
+			return err
 		}
 	}
 	return nil

@@ -8,7 +8,10 @@ import (
 
 func TestSplitSource(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "data.csv")
-	for _, label := range []string{"", "measurements"} {
+	if table, file := SplitSource("a:orders.csv"); table != "a" || file != "orders.csv" {
+		t.Fatalf("single-letter label: table %q, path %q", table, file)
+	}
+	for _, label := range []string{"", "measurements", "a"} {
 		arg := path
 		if label != "" {
 			arg = label + ":" + path

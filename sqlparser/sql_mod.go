@@ -45,10 +45,10 @@ func Magicify(sql string, tableName string) string {
 			return sql // REPLACE statement rather than the replace() function
 		}
 
-		// Only FROM subqueries get shorthand. Scalar subqueries such as
-		// SELECT (SELECT 1) FROM t must keep their SQLite semantics.
-		if prev == "(" && strings.EqualFold(token, "select") &&
-			(strings.EqualFold(beforePrev, "from") || strings.EqualFold(beforePrev, "join")) {
+		// Only a direct FROM (SELECT column ...) can use nested shorthand.
+		// Scalar and joined subqueries must not acquire extra input rows.
+		if depth == 1 && !needsFrom && prev == "(" && strings.EqualFold(beforePrev, "from") &&
+			strings.EqualFold(token, "select") && columnProjection(sql[pos+len(token):]) {
 			selectDepth, needsFrom = depth, true
 		}
 		if depth == selectDepth {
@@ -93,4 +93,27 @@ func Magicify(sql string, tableName string) string {
 	}
 	out.WriteString(sql[copied:])
 	return out.String()
+}
+
+// A bare column or wildcard needs an input table. Literals and function calls
+// such as SELECT 1 and SELECT count(*) are complete SQLite queries on their own.
+func columnProjection(sql string) bool {
+	first := true
+	for _, token := range sqlTokens(sql) {
+		if !first {
+			return token != "(" && !strings.HasPrefix(token, "'")
+		}
+		first = false
+		if token == "*" {
+			return true
+		}
+		if token == "" || !(token[0] == '_' || token[0] >= 'a' && token[0] <= 'z' || token[0] >= 'A' && token[0] <= 'Z') {
+			return false
+		}
+		switch strings.ToUpper(token) {
+		case "TRUE", "FALSE", "NULL", "CURRENT_TIMESTAMP", "CURRENT_DATE", "CURRENT_TIME", "DISTINCT", "ALL", "CASE", "CAST", "NOT", "EXISTS":
+			return false
+		}
+	}
+	return false
 }

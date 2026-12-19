@@ -8,8 +8,7 @@ import (
 
 // CSVOutput writes delimited query results.
 type CSVOutput struct {
-	writer      *csv.Writer
-	writeHeader bool
+	opts CSVOutputOptions
 }
 
 // CSVOutputOptions configures CSV output.
@@ -20,9 +19,7 @@ type CSVOutputOptions struct {
 }
 
 func NewCSVOutput(opts *CSVOutputOptions) *CSVOutput {
-	writer := csv.NewWriter(opts.WriteTo)
-	writer.Comma = opts.Separator
-	return &CSVOutput{writer: writer, writeHeader: opts.WriteHeader}
+	return &CSVOutput{opts: *opts}
 }
 
 // Show writes one result set, including any errors buffered by encoding/csv.
@@ -32,14 +29,17 @@ func (out *CSVOutput) Show(rows *sql.Rows) error {
 	if err != nil {
 		return err
 	}
-	if out.writeHeader && len(cols) > 0 {
-		if err := out.writer.Write(cols); err != nil {
+	// Give each result its own buffer so a failed query cannot leak into the next.
+	writer := csv.NewWriter(out.opts.WriteTo)
+	writer.Comma = out.opts.Separator
+	if out.opts.WriteHeader && len(cols) > 0 {
+		if err := writer.Write(cols); err != nil {
 			return err
 		}
 	}
-	if err := writeRows(rows, len(cols), out.writer.Write); err != nil {
+	if err := writeRows(rows, len(cols), writer.Write); err != nil {
 		return err
 	}
-	out.writer.Flush()
-	return out.writer.Error()
+	writer.Flush()
+	return writer.Error()
 }

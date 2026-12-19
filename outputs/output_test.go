@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"io"
+	"strings"
 	"testing"
 
 	_ "github.com/mattn/go-sqlite3"
@@ -12,6 +13,31 @@ import (
 type fullDisk struct{}
 
 func (fullDisk) Write([]byte) (int, error) { return 0, io.ErrShortWrite }
+
+func TestCSVAfterIterationError(t *testing.T) {
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var buf strings.Builder
+	out := NewCSVOutput(&CSVOutputOptions{WriteTo: &buf, Separator: ',', WriteHeader: true})
+	rows, err := db.Query("select 1 union all select abs(-9223372036854775808)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := out.Show(rows); err == nil {
+		t.Fatal("expected integer overflow")
+	}
+	buf.Reset()
+	rows, err = db.Query("select 42 as answer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := out.Show(rows); err != nil || buf.String() != "answer\n42\n" {
+		t.Fatalf("second result = %q, error = %v", buf.String(), err)
+	}
+}
 
 func TestOutputErrors(t *testing.T) {
 	db, err := sql.Open("sqlite3", ":memory:")

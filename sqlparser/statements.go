@@ -1,13 +1,20 @@
 package sqlparser
 
-import "strings"
+import (
+	"errors"
+	"strings"
+)
 
 // SplitStatements separates SQLite statements at unquoted semicolons, ignoring
-// empty statements and comments without SQL. Leave syntax errors to SQLite.
-func SplitStatements(sql string) []string {
+// empty statements and comments without SQL. Validate quotes before any writes.
+func SplitStatements(sql string) ([]string, error) {
+	sql = strings.TrimPrefix(sql, "\ufeff")
 	var statements []string
 	start, hasSQL := 0, false
 	for pos, token := range sqlTokens(sql) {
+		if token == "" {
+			return nil, errors.New("unterminated SQL quote")
+		}
 		if token != ";" {
 			hasSQL = true
 			continue
@@ -20,11 +27,11 @@ func SplitStatements(sql string) []string {
 	if hasSQL {
 		statements = append(statements, strings.TrimSpace(sql[start:]))
 	}
-	return statements
+	return statements, nil
 }
 
 // sqlTokens yields byte offsets and original spellings, skipping whitespace
-// and comments. An empty token signals an unterminated quote or block comment.
+// and comments. An empty token signals an unterminated quote.
 func sqlTokens(sql string) func(func(int, string) bool) {
 	return func(yield func(int, string) bool) {
 		for i := 0; i < len(sql); {
@@ -41,8 +48,7 @@ func sqlTokens(sql string) func(func(int, string) bool) {
 			case c == '/' && i < len(sql) && sql[i] == '*':
 				end := strings.Index(sql[i+1:], "*/")
 				if end < 0 {
-					yield(start, "")
-					return
+					return // SQLite treats the rest of the input as a comment.
 				}
 				i += end + 3
 				continue

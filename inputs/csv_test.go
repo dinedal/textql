@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/dinedal/textql/v2/test_util"
 )
@@ -168,6 +169,27 @@ func TestCSVInputBOMAndEOF(t *testing.T) {
 	}
 	if _, err := input.ReadRecord(); !errors.Is(err, io.EOF) {
 		t.Fatalf("expected EOF, got %v", err)
+	}
+}
+
+func TestShortCSVInput(t *testing.T) {
+	for _, header := range []bool{false, true} {
+		opts := CSVInputOptions{ReadFrom: strings.NewReader("7"), HasHeader: header, Separator: ','}
+		input, err := NewCSVInput(&opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if header {
+			if got := input.Header(); !reflect.DeepEqual(got, []string{"7"}) {
+				t.Fatalf("header = %q", got)
+			}
+		} else if row, err := input.ReadRecord(); err != nil || !reflect.DeepEqual(row, []string{"7"}) {
+			t.Fatalf("row = %q, error = %v", row, err)
+		}
+		opts.ReadFrom = io.MultiReader(strings.NewReader("7"), iotest.ErrReader(io.ErrUnexpectedEOF))
+		if _, err := NewCSVInput(&opts); !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Fatalf("lost short read error: %v", err)
+		}
 	}
 }
 

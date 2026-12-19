@@ -11,6 +11,12 @@ func TestMagicifyPreservesSQLite(t *testing.T) {
 		`INSERT INTO source VALUES ('from')`,
 		`CREATE VIEW v AS SELECT * FROM source`,
 		`SELECT (SELECT 1) FROM source`,
+		`SELECT * FROM (SELECT 1)`,
+		`SELECT * FROM (SELECT count(*))`,
+		`SELECT * FROM (SELECT x'01')`,
+		`SELECT * FROM (SELECT current_date)`,
+		`SELECT count(*) FROM source JOIN (SELECT 1)`,
+		`SELECT (SELECT count(*) FROM (SELECT 1)) FROM source`,
 		`SELECT 'unfinished`,
 		`/* comment only */`,
 	} {
