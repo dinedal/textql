@@ -1,0 +1,153 @@
+name: CI and release
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CGO_ENABLED: '1'
+  GOTOOLCHAIN: local
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: version
+        run: |
+          version=$(cat VERSION)
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ $GITHUB_REF_TYPE == tag ]]; then
+            test "$GITHUB_REF_NAME" = "v$version"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.x'
+      - run: make fmt-check
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, macos-15]
+        go: ['1.26.x', '1.27.x']
+        include:
+          - runner: ubuntu-24.04-arm
+            go: '1.27.x'
+          - runner: macos-15-intel
+            go: '1.27.x'
+          - runner: windows-2025
+            go: '1.27.x'
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ matrix.go }}
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y sqlite3
+      - run: go vet ./...
+      - if: runner.os == 'Windows' || matrix.go == '1.26.x'
+        run: go test ./...
+      - if: runner.os != 'Windows' && matrix.go == '1.27.x'
+        run: |
+          make archive
+          mkdir unpacked
+          tar -xzf build/*.tar.gz -C unpacked
+          result=$(printf 'name\nAda\n' | unpacked/textql -header -sql 'select name')
+          test "$result" = Ada
+      - if: runner.os != 'Windows' && matrix.go == '1.27.x'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: binary-${{ matrix.runner }}
+          path: build/*.tar.gz
+          if-no-files-found: error
+
+  image:
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: docker build -t textql:${{ matrix.arch }} .
+      - run: make docker-test IMAGE=textql:${{ matrix.arch }}
+      - if: github.ref_type == 'tag' && github.event_name == 'push'
+        run: docker save -o ${{ matrix.arch }}.tar textql:${{ matrix.arch }}
+      - if: github.ref_type == 'tag' && github.event_name == 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-${{ matrix.arch }}
+          path: ${{ matrix.arch }}.tar
+          if-no-files-found: error
+
+  package:
+    needs: [check, test]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: binary-*
+          merge-multiple: true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: CHANGELOG.md
+          sparse-checkout-cone-mode: false
+          path: notes
+      - run: |
+          version=${{ needs.check.outputs.version }}
+          sha256sum textql_"$version"_{darwin,linux}_{amd64,arm64}.tar.gz > checksums.txt
+          awk -v heading="## $version" '/^## / { if (found) exit; found = ($0 == heading); next } found' notes/CHANGELOG.md > release.md
+          test -s release.md
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: |
+            *.tar.gz
+            checksums.txt
+            release.md
+
+  publish:
+    if: github.ref_type == 'tag' && github.event_name == 'push'
+    needs: [check, package, image]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      packages: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: image-*
+          merge-multiple: true
+      - run: |
+          sha256sum --check checksums.txt
+          image=ghcr.io/${GITHUB_REPOSITORY,,}
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          for arch in amd64 arm64; do
+            docker load -i "$arch.tar"
+            docker tag "textql:$arch" "$image:$VERSION-$arch"
+            docker push "$image:$VERSION-$arch"
+          done
+          docker buildx imagetools create -t "$image:$VERSION" -t "$image:latest" \
+            "$image:$VERSION-amd64" "$image:$VERSION-arm64"
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --notes-file release.md *.tar.gz checksums.txt

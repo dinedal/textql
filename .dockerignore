@@ -1,0 +1,14 @@
+**
+!go.mod
+!go.sum
+!VERSION
+!LICENSE
+!THIRD_PARTY_NOTICES
+!*.go
+!inputs/*.go
+!outputs/*.go
+!sqlparser/*.go
+!sqlparser/sqltypes/*.go
+!storage/*.go
+!util/*.go
+**/*_test.go

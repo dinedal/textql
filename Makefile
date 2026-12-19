@@ -1,25 +1,47 @@
-.PHONY: all test clean man godep fast release install
+export CGO_ENABLED := 1
+VERSION := $(shell cat VERSION)
+PLATFORM = $(shell go env GOOS)_$(shell go env GOARCH)
+ARCHIVE = textql_$(VERSION)_$(PLATFORM).tar.gz
+IMAGE ?= textql
+
+.PHONY: all textql build fast test vet fmt-check install clean man archive checksums release docker-test
 
 all: textql
 
-textql: test
-	go build -ldflags "-X main.VERSION=`cat VERSION` -s" -o ./build/textql ./textql/main.go
+textql: test build
 
-fast:
-	go build -i -ldflags "-X main.VERSION=`cat VERSION`-dev -s" -o ./build/textql ./textql/main.go
+fast: build
+
+build:
+	go build -trimpath -o build/textql .
 
 test:
 	go test ./...
 
-clean:
-	rm -fr ./build
+vet:
+	go vet ./...
 
-release: textql
-	git tag -a `cat VERSION`
-	git push origin `cat VERSION`
+fmt-check:
+	@files=$$(gofmt -l *.go inputs outputs storage util test_util sqlparser/sql_mod*.go sqlparser/statements*.go) || exit 1; \
+	if test -n "$$files"; then echo "Run gofmt on:"; echo "$$files"; exit 1; fi
 
 install: test
-	go install -ldflags "-X main.VERSION=`cat VERSION` -s" ./textql/main.go
+	go install .
+
+clean:
+	rm -rf build
 
 man:
-	ronn man/textql.1.ronn
+	ronn -W --roff --html man/textql.1.ronn
+
+archive: textql
+	test "$$(build/textql -version)" = "$(VERSION)"
+	COPYFILE_DISABLE=1 tar -czf build/$(ARCHIVE) LICENSE THIRD_PARTY_NOTICES man/textql.1 -C build textql
+
+checksums: archive
+	cd build && shasum -a 256 textql_$(VERSION)_*.tar.gz > checksums.txt
+
+release: checksums
+
+docker-test:
+	sh scripts/test-image.sh "$(IMAGE)"
