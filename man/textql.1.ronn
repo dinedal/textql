@@ -1,66 +1,74 @@
-textql(1) -- execute queries on structured text
-===============================================
+textql(1) -- run SQLite queries on delimited text
+=================================================
 
 ## SYNOPSIS
 
-`textql` [<-save-to path>] [<-output-file path>] [<-output-dlm delimter>] [<-output-header>] [<-header>] [<-dlm delimter>] [<-source path>] [<-sql sql_statements>] [<-quiet>] [<path>...]<br>
-`textql` <-console> <path>...<br>
+`textql` [<options>] [[<name>:]<path> ...]
 
 ## DESCRIPTION
 
-**textql** executes given statements in SQL on structured texts and returns the result.
-SQL statements accepted by `textql` are ANSI SQL compatible, and are executed against
-the data in the order provided. No transformations are applied to the text files
-but are instead applied to a temporary view of the data. Statements that insert data
-or modify the existing data will only have their effects visible in the output.
+**textql** imports CSV, TSV or other delimited records into an in-memory SQLite
+database and writes query results as CSV. Put options before paths. Files in a
+directory are loaded in filename order, without visiting subdirectories.
 
-The argument list of the end is expected to be a list of paths which may or may not
-be specific files. Each path is traversed for files that are then loaded as part of
-the database that `textql` creates internally, and files are loaded without traversal.
-Paths provided are not recursed.
+Piped input is loaded first as `stdin`. Each file becomes a table named after
+its basename without the final extension. Use `table:path` to choose a table
+name. Files sharing a table must have matching column names in the same order.
 
-Each statement is then executed against `textql`'s internal database and the result, if
-any, is printed. **INSERT**, **UPDATE**, **DELETE** or other side effecting statements
-do not effect the text files given as input, but instead modify the database
-internal to `textql`. Their result may be viewed via the output, presisting the
-database as is with `-save-to` or in a SQLite REPL with `--console`
+Without `-header`, column names start at `c0`. SQLite numeric affinity converts
+numeric-looking fields to numbers. Empty or whitespace-only fields become NULL.
+Short records are padded; extra fields and empty inputs are errors.
 
-With no arguements, `textql` will print a brief overview of it's usage.
-
-## FILES
-
-Structured text accepted by textql is any text file in a tabular format
-where each row of the table is on a single line, and each column is a section of the
-line delimited by a single character which is consistent throughout the file. A
-common structured text format is CSV (RFC4180).
+Use double quotes for SQL identifiers and single quotes for strings. Simple
+queries can omit SELECT and FROM; the default table is the first input.
+Statements run in order. Changes affect the database, not the source files.
+Only run trusted SQL: SQLite statements can access files.
 
 ## OPTIONS
 
-  * `-console`:
-    After all statements are run, open SQLite3 REPL with this data
-  * `-dlm string`:
-    Input delimiter character between fields -dlm=tab for tab, -dlm=0x## to specify a character code in hex (default ",")
+  * `-sql` <SQL>:
+    Run semicolon-separated SQL statements. Takes precedence over `-sqlfile`.
+  * `-sqlfile` <path>:
+    Read SQL from a file.
   * `-header`:
-    Treat input files as having the first row as a header row
-  * `-output-dlm string`:
-    Output delimiter character between fields -output-dlm=tab for tab, -dlm=0x## to specify a character code in hex (default ",")
-  * `-output-file file`:
-    Filename to write output to, if empty no output is written (default "stdout")
+    Use the first record of each input as column names.
+  * `-dlm` <character>:
+    Input delimiter: a single character, `tab`, or a UTF-8 hex code such as
+    `0x7c` for a vertical bar. Defaults to comma.
+  * `-output-dlm` <character>:
+    Output delimiter, using the same syntax and default as `-dlm`.
   * `-output-header`:
-    Display column names in output
-  * `-quiet`:
-    Surpress logging
+    Include column names in results.
+  * `-output-file` <path>:
+    Write to a file instead of standard output. An empty filename suppresses
+    results without skipping statements.
   * `-pretty`:
-    Pretty print output
-  * `-save-to file`:
-    SQLite3 db is left on disk at this file
-  * `-sql string`:
-    SQL Statement(s) to run on the data
+    Print results as tables instead of CSV.
+  * `-save-to` <path>:
+    Save the database after executing SQL, replacing the destination database.
+    May be used without SQL.
+  * `-console`:
+    Open the sqlite3 shell with the imported data, with or without SQL. Needs
+    sqlite3 on PATH and does not accept piped input. Unless `-save-to` is
+    specified, the database is deleted when the shell exits.
+  * `-quiet`:
+    Suppress runtime diagnostics without changing the exit status.
   * `-version`:
-    Print version and exit
+    Print the version and exit.
+  * `-help`:
+    Show usage and exit.
 
+## EXAMPLES
 
-## COPYRIGHT
+    printf '6\n7\n' | textql -sql 'sum(c0)'
+    textql -header -sql 'select count(*) from sales' sales:orders.csv
+    textql -header -dlm tab -sqlfile report.sql data.tsv
+    textql -header -save-to orders.db orders.csv
 
-textql is Copyright (C) 2015, 2016 Paul Bergeron
-<http://pauldbergeron.com/>
+## EXIT STATUS
+
+Zero on success, nonzero on failure.
+
+## SEE ALSO
+
+sqlite3(1), <https://github.com/dinedal/textql>
