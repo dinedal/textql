@@ -75,6 +75,27 @@ func TestSubqueries(t *testing.T) {
 	success(t, file, "4\n", "-sql", "select count(*) from stdin, (select c0)")
 }
 
+func TestSQLiteBindingsInDerivedTables(t *testing.T) {
+	file := fixture(t, "values.csv", "c0,x\n1,1\n2,2\n")
+	for _, source := range []string{"(select 1 c0)", "(select x'01')", "(select 1 as x)", "(select count(*))"} {
+		success(t, file, "1\n", "-header", "-sql", "select count(*) from "+source)
+		success(t, file, "2\n", "-header", "-sql", "select count(*) from stdin join "+source)
+		success(t, file, "2\n", "-header", "-sql", "select count(*) from stdin, "+source)
+	}
+	success(t, file, "1\n1\n", "-header", "-sql", "select (select count(*) from (select c0)) from stdin")
+	success(t, file, "1\n2\n", "-header", "-sql", "select c0 from stdin where exists (select 1 from (select c0) where c0=stdin.c0)")
+	success(t, file, "1\n2\n", "-header", "-sql", "select c0 from stdin where c0 in (select * from (select c0))")
+	success(t, file, "1,1\n2,1\n", "-header", "-sql", "select c0, (select 1 union select 2)")
+	success(t, file, "1,1\n2,1\n", "-header", "-sql", "select c0, (select 1 except select 2)")
+	success(t, file, "1,1\n2,1\n", "-header", "-sql", "select c0, (select 1 intersect select 1)")
+	success(t, file, "4\n", "-header", "-sql", "select count(*) from (select c0) join (select 1 union select 2)")
+	success(t, file, "2\n", "-header", "-sql", "select count(*) from (select c0) join (select 1 x)")
+	success(t, file, "1\n2\n", "-header", "-sql", "alter table stdin rename column c0 to qty; select * from (select qty)")
+	for _, id := range []string{"rowid", "_rowid_", "oid"} {
+		success(t, file, "1\n2\n", "-header", "-sql", "select * from (select "+id+")")
+	}
+}
+
 func TestQuotedColumnNames(t *testing.T) {
 	file := fixture(t, "source.csv", "Parent First Name,Parent Email,Student Email\nAda,a@x,a@x\nGrace,g@x,s@x\n")
 	query := `SELECT trim("Parent First Name"), "Parent Email" NOT IN (SELECT "Student Email" FROM source) AS notin FROM source`

@@ -21,7 +21,6 @@ import (
 type SQLite3Storage struct {
 	db             *sql.DB
 	firstTableName string
-	firstColumns   []string
 }
 
 var _ Storage = (*SQLite3Storage)(nil)
@@ -95,7 +94,6 @@ func (s *SQLite3Storage) LoadInput(input inputs.Input) error {
 	}
 	if s.firstTableName == "" {
 		s.firstTableName = name
-		s.firstColumns = header
 	}
 	return nil
 }
@@ -157,12 +155,22 @@ func insertRows(tx *sql.Tx, table string, width int, input inputs.Input) (err er
 	}
 }
 
+func (s *SQLite3Storage) expand(query string) string {
+	return sqlparser.Expand(query, s.firstTableName, func(candidate string) bool {
+		stmt, err := s.db.Prepare(candidate)
+		if err != nil {
+			return false
+		}
+		return stmt.Close() == nil
+	})
+}
+
 // ExecuteSQLString expands TextQL shorthand and returns rows for the caller to close.
 func (s *SQLite3Storage) ExecuteSQLString(query string) (*sql.Rows, error) {
 	if strings.TrimSpace(query) == "" {
 		return nil, nil
 	}
-	return s.db.Query(sqlparser.Magicify(query, s.firstTableName, s.firstColumns...))
+	return s.db.Query(s.expand(query))
 }
 
 // Exec expands TextQL shorthand and executes a statement without returning rows.
@@ -170,7 +178,7 @@ func (s *SQLite3Storage) Exec(query string) (sql.Result, error) {
 	if strings.TrimSpace(query) == "" {
 		return nil, nil
 	}
-	return s.db.Exec(sqlparser.Magicify(query, s.firstTableName, s.firstColumns...))
+	return s.db.Exec(s.expand(query))
 }
 
 // SaveTo copies the database to a file using SQLite's online backup API.

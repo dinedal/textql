@@ -37,7 +37,7 @@ func TestMagicifyShorthand(t *testing.T) {
 		{`select * FROM (select x LIMIT 2) AS t`, `select * FROM (select x FROM "a]""b" LIMIT 2) AS t`},
 		{`row_number() OVER (ORDER BY x) AS n`, `SELECT row_number() OVER (ORDER BY x) AS n FROM "a]""b"`},
 	} {
-		if got := Magicify(tt.sql, `a]"b`, "x"); got != tt.want {
+		if got := Magicify(tt.sql, `a]"b`); got != tt.want {
 			t.Errorf("Magicify(%q) = %q, want %q", tt.sql, got, tt.want)
 		}
 	}

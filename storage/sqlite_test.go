@@ -89,6 +89,18 @@ func TestSQLiteStorageExecuteSQLString(t *testing.T) {
 	checkScalar(t, s, "count(*)", int64(3))
 }
 
+func TestExecResolvesCurrentSchema(t *testing.T) {
+	s := newStorage(t)
+	load(t, s, "example.csv", simpleCSV)
+	if _, err := s.Exec("alter table example rename column a to qty"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Exec("select * from (select qty, rowid)"); err != nil {
+		t.Fatal(err)
+	}
+	checkScalar(t, s, "select sum(qty) from (select qty)", int64(5))
+}
+
 func TestEmptySQL(t *testing.T) {
 	s := newStorage(t)
 	for _, query := range []string{"", " \t\r\n"} {
