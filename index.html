@@ -5,9 +5,23 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>TextQL documentation</title>
   <link rel="canonical" href="https://github.com/dinedal/textql#readme">
-  <meta http-equiv="refresh" content="0; url=https://github.com/dinedal/textql#readme">
+  <noscript><meta http-equiv="refresh" content="0; url=https://github.com/dinedal/textql#readme"></noscript>
 </head>
 <body>
-  <p>TextQL documentation has moved to the <a href="https://github.com/dinedal/textql#readme">project README</a>.</p>
+  <p>TextQL documentation has moved to the <a id="docs" href="https://github.com/dinedal/textql#readme">project README</a>.</p>
+  <script>
+    const sections = {
+      '#textql': 'textql',
+      '#key-differences-between-textql-and-sqlite-importing': 'usage',
+      '#is-it-any-good': 'readme',
+      '#requirements': 'install',
+      '#install': 'install',
+      '#usage': 'usage',
+      '#license': 'project'
+    };
+    const docs = document.getElementById('docs');
+    docs.hash = sections[location.hash] || 'readme';
+    location.replace(docs.href);
+  </script>
 </body>
 </html>
