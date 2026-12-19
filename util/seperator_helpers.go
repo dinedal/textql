@@ -2,26 +2,27 @@ package util
 
 import (
 	"encoding/hex"
-	"log"
+	"fmt"
 	"strings"
 	"unicode/utf8"
 )
 
-func DetermineSeparator(delimiter string) rune {
-	var separator rune
-
+// DetermineSeparator accepts a single character, tab, or a UTF-8 hex code.
+func DetermineSeparator(delimiter string) (rune, error) {
+	value := delimiter
 	if delimiter == "tab" {
-		separator = '\t'
-	} else if strings.Index(delimiter, "0x") == 0 {
-		dlm, hexErr := hex.DecodeString(delimiter[2:])
-
-		if hexErr != nil {
-			log.Fatalln(hexErr)
-		}
-
-		separator, _ = utf8.DecodeRuneInString(string(dlm))
-	} else {
-		separator, _ = utf8.DecodeRuneInString(delimiter)
+		return '\t', nil
 	}
-	return separator
+	if encoded, ok := strings.CutPrefix(delimiter, "0x"); ok {
+		decoded, err := hex.DecodeString(encoded)
+		if err != nil {
+			return 0, fmt.Errorf("invalid delimiter %q: %w", delimiter, err)
+		}
+		value = string(decoded)
+	}
+	separator, n := utf8.DecodeRuneInString(value)
+	if n != len(value) || separator == utf8.RuneError || strings.ContainsRune("\x00\r\n\"", separator) {
+		return 0, fmt.Errorf("invalid delimiter %q: expected one CSV delimiter character", delimiter)
+	}
+	return separator, nil
 }

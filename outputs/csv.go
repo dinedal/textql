@@ -4,79 +4,42 @@ import (
 	"database/sql"
 	"encoding/csv"
 	"io"
-	"log"
 )
 
-// CSVOutput represents a TextQL output that transforms sql.Rows into CSV formatted
-// string data using encoding/csv
+// CSVOutput writes delimited query results.
 type CSVOutput struct {
-	options         *CSVOutputOptions
-	writer          *csv.Writer
-	firstRow        []string
-	header          []string
-	minOutputLength int
+	writer      *csv.Writer
+	writeHeader bool
 }
 
-// CSVOutputOptions define options that are passed to encoding/csv for formatting
-// the output in specific ways.
+// CSVOutputOptions configures CSV output.
 type CSVOutputOptions struct {
-	// WriteHeader determines if a header row based on the column names should be written.
 	WriteHeader bool
-	// Separator is the rune used to delimit fields.
-	Separator rune
-	// WriteTo is where the formatted data will be written to.
-	WriteTo io.Writer
+	Separator   rune
+	WriteTo     io.Writer
 }
 
-// NewCSVOutput returns a new CSVOutput configured per the options provided.
 func NewCSVOutput(opts *CSVOutputOptions) *CSVOutput {
-	csvOutput := &CSVOutput{
-		options: opts,
-		writer:  csv.NewWriter(opts.WriteTo),
-	}
-
-	csvOutput.writer.Comma = csvOutput.options.Separator
-
-	return csvOutput
+	writer := csv.NewWriter(opts.WriteTo)
+	writer.Comma = opts.Separator
+	return &CSVOutput{writer: writer, writeHeader: opts.WriteHeader}
 }
 
-// Show writes the sql.Rows given to the destination in CSV format.
-func (csvOutput *CSVOutput) Show(rows *sql.Rows) {
-	cols, colsErr := rows.Columns()
-
-	if colsErr != nil {
-		log.Fatalln(colsErr)
+// Show writes one result set, including any errors buffered by encoding/csv.
+func (out *CSVOutput) Show(rows *sql.Rows) error {
+	defer rows.Close()
+	cols, err := rows.Columns()
+	if err != nil {
+		return err
 	}
-
-	if csvOutput.options.WriteHeader && len(cols) > 0 {
-		if err := csvOutput.writer.Write(cols); err != nil {
-			log.Fatalln(err)
+	if out.writeHeader && len(cols) > 0 {
+		if err := out.writer.Write(cols); err != nil {
+			return err
 		}
 	}
-
-	rawResult := make([][]byte, len(cols))
-	result := make([]string, len(cols))
-
-	dest := make([]interface{}, len(cols))
-
-	for i := range cols {
-		dest[i] = &rawResult[i]
+	if err := writeRows(rows, len(cols), out.writer.Write); err != nil {
+		return err
 	}
-
-	for rows.Next() {
-		rows.Scan(dest...)
-
-		for i, raw := range rawResult {
-			result[i] = string(raw)
-		}
-
-		writeErr := csvOutput.writer.Write(result)
-
-		if writeErr != nil {
-			log.Fatalln(writeErr)
-		}
-	}
-
-	csvOutput.writer.Flush()
-	rows.Close()
+	out.writer.Flush()
+	return out.writer.Error()
 }

@@ -1,0 +1,38 @@
+package sqlparser
+
+import "testing"
+
+func TestMagicifyPreservesSQLite(t *testing.T) {
+	for _, sql := range []string{
+		`SELECT trim("Parent First Name"), "Parent Email" NOT IN (SELECT "Student Email" FROM source) AS notin FROM source`,
+		`SELECT "First" || ' ' || "Last" AS "Full Name" FROM source -- preserve case`,
+		`WITH ids AS (SELECT 1 AS id) SELECT * FROM ids`,
+		`SELECT 1 UNION ALL SELECT 2`,
+		`INSERT INTO source VALUES ('from')`,
+		`CREATE VIEW v AS SELECT * FROM source`,
+		`SELECT (SELECT 1) FROM source`,
+		`SELECT 'unfinished`,
+		`/* comment only */`,
+	} {
+		if got := Magicify(sql, "source"); got != sql {
+			t.Errorf("Magicify(%q) = %q, want unchanged", sql, got)
+		}
+	}
+}
+
+func TestMagicifyShorthand(t *testing.T) {
+	for _, tt := range []struct{ sql, want string }{
+		{`*`, `SELECT * FROM "a]""b"`},
+		{`"Parent First Name" AS "First" FROM source`, `SELECT "Parent First Name" AS "First" FROM source`},
+		{`SELECT trim("from") || ' it''s WHERE' AS "Name" WHERE [group] != ''`, `SELECT trim("from") || ' it''s WHERE' AS "Name" FROM "a]""b" WHERE [group] != ''`},
+		{`/* from */ Count(*) -- tail`, `/* from */ SELECT Count(*) FROM "a]""b" -- tail`},
+		{"SELECT * -- FROM\nORDER BY id;", "SELECT * FROM \"a]\"\"b\" -- FROM\nORDER BY id;"},
+		{`count(*) from (select *)`, `SELECT count(*) from (select * FROM "a]""b")`},
+		{`select * FROM (select x LIMIT 2) AS t`, `select * FROM (select x FROM "a]""b" LIMIT 2) AS t`},
+		{`row_number() OVER (ORDER BY x) AS n`, `SELECT row_number() OVER (ORDER BY x) AS n FROM "a]""b"`},
+	} {
+		if got := Magicify(tt.sql, `a]"b`); got != tt.want {
+			t.Errorf("Magicify(%q) = %q, want %q", tt.sql, got, tt.want)
+		}
+	}
+}

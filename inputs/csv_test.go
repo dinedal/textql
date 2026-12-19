@@ -1,13 +1,14 @@
 package inputs
 
 import (
-	"os"
-	"strings"
-
+	"errors"
+	"io"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
-	"github.com/dinedal/textql/test_util"
+	"github.com/dinedal/textql/v2/test_util"
 )
 
 var (
@@ -31,9 +32,7 @@ var (
 )
 
 func TestCSVInputFakesHeader(t *testing.T) {
-	fp := test_util.OpenFileFromString(simple)
-	defer fp.Close()
-	defer os.Remove(fp.Name())
+	fp := test_util.OpenFileFromString(t, simple)
 
 	opts := &CSVInputOptions{
 		HasHeader: false,
@@ -41,7 +40,10 @@ func TestCSVInputFakesHeader(t *testing.T) {
 		ReadFrom:  fp,
 	}
 
-	input, _ := NewCSVInput(opts)
+	input, err := NewCSVInput(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
 	expected := []string{"c0", "c1", "c2"}
 
 	if !reflect.DeepEqual(input.Header(), expected) {
@@ -50,9 +52,7 @@ func TestCSVInputFakesHeader(t *testing.T) {
 }
 
 func TestCSVInputReadsHeader(t *testing.T) {
-	fp := test_util.OpenFileFromString(simple)
-	defer fp.Close()
-	defer os.Remove(fp.Name())
+	fp := test_util.OpenFileFromString(t, simple)
 
 	opts := &CSVInputOptions{
 		HasHeader: true,
@@ -60,7 +60,10 @@ func TestCSVInputReadsHeader(t *testing.T) {
 		ReadFrom:  fp,
 	}
 
-	input, _ := NewCSVInput(opts)
+	input, err := NewCSVInput(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
 	expected := []string{"a", "b", "c"}
 
 	if !reflect.DeepEqual(input.Header(), expected) {
@@ -69,9 +72,7 @@ func TestCSVInputReadsHeader(t *testing.T) {
 }
 
 func TestCSVInputReadsSimple(t *testing.T) {
-	fp := test_util.OpenFileFromString(simple)
-	defer fp.Close()
-	defer os.Remove(fp.Name())
+	fp := test_util.OpenFileFromString(t, simple)
 
 	opts := &CSVInputOptions{
 		HasHeader: true,
@@ -79,23 +80,23 @@ func TestCSVInputReadsSimple(t *testing.T) {
 		ReadFrom:  fp,
 	}
 
-	input, _ := NewCSVInput(opts)
-	expected := make([][]string, len(strings.Split(simple, "\n"))-1)
-	expected[0] = []string{"1", "2", "3"}
-	expected[1] = []string{"4", "5", "6"}
-
-	for counter := 0; counter < len(expected); counter++ {
-		row := input.ReadRecord()
-		if !reflect.DeepEqual(row, expected[counter]) {
-			t.Errorf("ReadRecord() = %v, want %v", row, expected[counter])
+	input, err := NewCSVInput(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range [][]string{{"1", "2", "3"}, {"4", "5", "6"}} {
+		row, err := input.ReadRecord()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(row, want) {
+			t.Errorf("ReadRecord() = %v, want %v", row, want)
 		}
 	}
 }
 
 func TestCSVInputReadsBad(t *testing.T) {
-	fp := test_util.OpenFileFromString(bad)
-	defer fp.Close()
-	defer os.Remove(fp.Name())
+	fp := test_util.OpenFileFromString(t, bad)
 
 	opts := &CSVInputOptions{
 		HasHeader: true,
@@ -103,29 +104,36 @@ func TestCSVInputReadsBad(t *testing.T) {
 		ReadFrom:  fp,
 	}
 
-	input, _ := NewCSVInput(opts)
-	expected := make([][]string, len(strings.Split(bad, "\n"))-1)
-	expected[0] = []string{"1", "2", ""}
-	expected[1] = []string{"4", "5", "6"}
-	expected[2] = []string{"7", "8", ""}
-	expected[3] = []string{"9", "", "10"}
-	expected[4] = []string{"11", "12", "13", "14"}
-	expected[5] = []string{"foo,bar", `boo,\"far`, ","}
-	expected[6] = []string{`'foo`, `bar'`, `'"'`, `'"'`}
-	expected[7] = []string{"test\n", "multi-line", ""}
-
-	for counter := 0; counter < len(expected); counter++ {
-		row := input.ReadRecord()
-		if !reflect.DeepEqual(row, expected[counter]) {
-			t.Errorf("ReadRecord() = %v, want %v", row, expected[counter])
+	input, err := NewCSVInput(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := [][]string{
+		{"1", "2", ""},
+		{"4", "5", "6"},
+		{"7", "8", ""},
+		{"9", "", "10"},
+		{"11", "12", "13", "14"},
+		{"foo,bar", `boo,\"far`, ","},
+		{`'foo`, `bar'`, `'"'`, `'"'`},
+		{"test\n", "multi-line", ""},
+	}
+	for _, want := range expected {
+		row, err := input.ReadRecord()
+		if err != nil {
+			t.Fatal(err)
 		}
+		if !reflect.DeepEqual(row, want) {
+			t.Errorf("ReadRecord() = %v, want %v", row, want)
+		}
+	}
+	if _, err := input.ReadRecord(); !errors.Is(err, io.EOF) {
+		t.Fatalf("expected EOF, got %v", err)
 	}
 }
 
 func TestCSVInputHasAName(t *testing.T) {
-	fp := test_util.OpenFileFromString(simple)
-	defer fp.Close()
-	defer os.Remove(fp.Name())
+	fp := test_util.OpenFileFromString(t, simple)
 
 	opts := &CSVInputOptions{
 		HasHeader: true,
@@ -133,10 +141,49 @@ func TestCSVInputHasAName(t *testing.T) {
 		ReadFrom:  fp,
 	}
 
-	input, _ := NewCSVInput(opts)
-	expected := fp.Name()
+	input, err := NewCSVInput(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := filepath.Base(fp.Name())
 
-	if !reflect.DeepEqual(input.Name(), expected) {
+	if input.Name() != expected {
 		t.Errorf("Name() = %v, want %v", input.Name(), expected)
+	}
+}
+
+func TestCSVInputBOMAndEOF(t *testing.T) {
+	input, err := NewCSVInput(&CSVInputOptions{
+		ReadFrom:  strings.NewReader("\ufeff\"first,name\",b\nJane,2\n"),
+		HasHeader: true, Separator: ',',
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := input.Header(); !reflect.DeepEqual(got, []string{"first,name", "b"}) {
+		t.Fatalf("unexpected header: %q", got)
+	}
+	if row, err := input.ReadRecord(); err != nil || !reflect.DeepEqual(row, []string{"Jane", "2"}) {
+		t.Fatalf("row = %q, error = %v", row, err)
+	}
+	if _, err := input.ReadRecord(); !errors.Is(err, io.EOF) {
+		t.Fatalf("expected EOF, got %v", err)
+	}
+}
+
+func TestCSVInputReadFailure(t *testing.T) {
+	broken, w := io.Pipe()
+	want := errors.New("read interrupted")
+	go func() {
+		_, _ = io.WriteString(w, "a,b\n")
+		w.CloseWithError(want)
+	}()
+	defer broken.Close()
+	input, err := NewCSVInput(&CSVInputOptions{ReadFrom: broken, HasHeader: true, Separator: ','})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := input.ReadRecord(); !errors.Is(err, want) {
+		t.Fatalf("lost reader error: %v", err)
 	}
 }

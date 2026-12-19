@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/dinedal/textql/sqlparser/sqltypes"
+	"github.com/dinedal/textql/v2/sqlparser/sqltypes"
 )
 
 const EOFCHAR = 0x100

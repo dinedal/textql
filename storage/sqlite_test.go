@@ -1,340 +1,187 @@
 package storage
 
 import (
-	"fmt"
-	"io/ioutil"
-	"os"
-	"os/exec"
+	"database/sql"
+	"errors"
+	"io"
+	"path/filepath"
+	"strings"
 	"testing"
 
-	"github.com/dinedal/textql/inputs"
-	"github.com/dinedal/textql/test_util"
+	"github.com/dinedal/textql/v2/inputs"
 )
 
-var (
-	storageOpts = &SQLite3Options{}
-	simpleCSV   = `a,b,c
+const simpleCSV = `a,b,c
 1,2,3
 4,5,6`
-	whitespaceValuesCSV = `a,b,c
-  , ,
-1,2,3
-4,5,6`
-)
 
-func NewTestCSVInput() (input inputs.Input, fp *os.File) {
-	fp = test_util.OpenFileFromString(simpleCSV)
-
-	opts := &inputs.CSVInputOptions{
-		HasHeader: true,
-		Separator: ',',
-		ReadFrom:  fp,
-	}
-
-	newInput, _ := inputs.NewCSVInput(opts)
-	return newInput, fp
-}
-
-func TestSQLiteStorageLoadInput(t *testing.T) {
-	storage := NewSQLite3Storage(storageOpts)
-	input, fp := NewTestCSVInput()
-	defer fp.Close()
-	defer os.Remove(fp.Name())
-	defer storage.Close()
-
-	storage.LoadInput(input)
-}
-
-func TestSQLiteStorageSaveTo(t *testing.T) {
-	var (
-		cmdOut   []byte
-		err      error
-		tempFile *os.File
-	)
-
-	storage := NewSQLite3Storage(storageOpts)
-	input, fp := NewTestCSVInput()
-	defer fp.Close()
-	defer os.Remove(fp.Name())
-	defer storage.Close()
-
-	storage.LoadInput(input)
-
-	tempFile, err = ioutil.TempFile(os.TempDir(), "textql_test")
-
+func newStorage(t *testing.T) *SQLite3Storage {
+	t.Helper()
+	s, err := NewSQLite3StorageWithDefaults()
 	if err != nil {
-		t.Fatalf(err.Error())
+		t.Fatal(err)
 	}
-
-	defer os.Remove(tempFile.Name())
-	tempFile.Close()
-	storage.SaveTo(tempFile.Name())
-	storage.Close()
-
-	args := []string{tempFile.Name(), "pragma integrity_check;"}
-
-	cmd := exec.Command("sqlite3", args...)
-	cmd.Stderr = os.Stderr
-	cmd.Stdin = os.Stdin
-
-	if cmdOut, err = cmd.Output(); err != nil {
-		fmt.Println(string(cmdOut))
-		fmt.Println(args)
-		t.Fatalf(err.Error())
-	}
-	cmdOutStr := string(cmdOut)
-
-	if cmdOutStr != "ok\n" {
-		fmt.Println(cmdOutStr)
-		t.Fatalf("SaveTo integrity check failed!")
-	}
-}
-
-func TestSQLiteStorageExecuteSQLStringNormalSQL(t *testing.T) {
-	storage := NewSQLite3Storage(storageOpts)
-	input, fp := NewTestCSVInput()
-	defer fp.Close()
-	defer os.Remove(fp.Name())
-	defer storage.Close()
-
-	storage.LoadInput(input)
-
-	sqlString := "select count(*) from " + storage.firstTableName
-
-	rows, rowsErr := storage.ExecuteSQLString(sqlString)
-
-	if rowsErr != nil {
-		t.Fatalf(rowsErr.Error())
-	}
-
-	cols, colsErr := rows.Columns()
-
-	if colsErr != nil {
-		t.Fatalf(colsErr.Error())
-	}
-
-	if len(cols) != 1 {
-		t.Fatalf("Expected 1 column, got (%v)", len(cols))
-	}
-
-	var dest int
-
-	for rows.Next() {
-		rows.Scan(&dest)
-		if dest != 2 {
-			t.Fatalf("Expected 2 rows counted, got (%v)", dest)
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Error(err)
 		}
-	}
+	})
+	return s
 }
 
-func TestSQLiteStorageExecuteSQLStringMissingSelect(t *testing.T) {
-	storage := NewSQLite3Storage(storageOpts)
-	input, fp := NewTestCSVInput()
-	defer fp.Close()
-	defer os.Remove(fp.Name())
-	defer storage.Close()
-
-	storage.LoadInput(input)
-
-	sqlString := "count(*) from " + storage.firstTableName
-
-	rows, rowsErr := storage.ExecuteSQLString(sqlString)
-
-	if rowsErr != nil {
-		t.Fatalf(rowsErr.Error())
-	}
-
-	cols, colsErr := rows.Columns()
-
-	if colsErr != nil {
-		t.Fatalf(colsErr.Error())
-	}
-
-	if len(cols) != 1 {
-		t.Fatalf("Expected 1 column, got (%v)", len(cols))
-	}
-
-	var dest int
-
-	for rows.Next() {
-		rows.Scan(&dest)
-		if dest != 2 {
-			t.Fatalf("Expected 2 rows counted, got (%v)", dest)
-		}
-	}
-}
-
-func LoadTestDataAndExecuteQuery(t *testing.T, testData string, sqlString string) (map[int]map[string]interface{}, []string) {
-	storage := NewSQLite3Storage(storageOpts)
-	fp := test_util.OpenFileFromString(testData)
-
-	opts := &inputs.CSVInputOptions{
+func csvInput(t *testing.T, name, data string) inputs.Input {
+	t.Helper()
+	in, err := inputs.NewCSVInput(&inputs.CSVInputOptions{
 		HasHeader: true,
 		Separator: ',',
-		ReadFrom:  fp,
+		ReadFrom:  strings.NewReader(data),
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	input, _ := inputs.NewCSVInput(opts)
-	defer fp.Close()
-	defer os.Remove(fp.Name())
-	defer storage.Close()
-
-	storage.LoadInput(input)
-
-	rows, rowsErr := storage.ExecuteSQLString(sqlString)
-
-	if rowsErr != nil {
-		t.Fatalf(rowsErr.Error())
-	}
-
-	cols, colsErr := rows.Columns()
-
-	if colsErr != nil {
-		t.Fatalf(colsErr.Error())
-	}
-
-	rowNumber := 0
-	result := make(map[int]map[string]interface{})
-	rawResult := make([]interface{}, len(cols))
-	dest := make([]interface{}, len(cols))
-
-	for i := range cols {
-		dest[i] = &rawResult[i]
-	}
-
-	for rows.Next() {
-		scanErr := rows.Scan(dest...)
-
-		if scanErr != nil {
-			t.Fatalf(scanErr.Error())
-		}
-
-		result[rowNumber] = make(map[string]interface{})
-		for i, raw := range rawResult {
-			result[rowNumber][cols[i]] = raw
-		}
-		rowNumber++
-	}
-
-	return result, cols
+	in.SetName(name)
+	return in
 }
 
-func TestSQLiteStorageExecuteSQLStringMissingFromOuterQuery(t *testing.T) {
-	data, cols := LoadTestDataAndExecuteQuery(t, simpleCSV, "count(*)")
-
-	if len(cols) != 1 {
-		t.Fatalf("Expected 1 column, got (%v)", len(cols))
-	}
-
-	intVal := data[0]["count(*)"].(int64)
-	if intVal != 2 {
-		t.Fatalf("Expected 2 rows counted, got (%v)", intVal)
+func load(t *testing.T, s *SQLite3Storage, name, data string) {
+	t.Helper()
+	if err := s.LoadInput(csvInput(t, name, data)); err != nil {
+		t.Fatal(err)
 	}
 }
 
-func TestSQLiteStorageExecuteSQLStringMissingFromSubQuery(t *testing.T) {
-	data, cols := LoadTestDataAndExecuteQuery(t, simpleCSV, "count(*) from (select *)")
-
-	if len(cols) != 1 {
-		t.Fatalf("Expected 1 column, got (%v)", len(cols))
+func checkScalar(t *testing.T, s *SQLite3Storage, query string, want any) {
+	t.Helper()
+	rows, err := s.ExecuteSQLString(query)
+	if err != nil {
+		t.Fatal(err)
 	}
+	defer rows.Close()
+	if !rows.Next() {
+		t.Fatalf("%q returned no rows: %v", query, rows.Err())
+	}
+	var got any
+	if err := rows.Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Fatalf("%q returned %v, want %v", query, got, want)
+	}
+	if rows.Next() || rows.Err() != nil {
+		t.Fatalf("expected one row for %q: %v", query, rows.Err())
+	}
+}
 
-	intVal := data[0]["count(*)"].(int64)
-	if intVal != 2 {
-		t.Fatalf("Expected 2 rows counted, got (%v)", intVal)
+func TestSQLiteStorageExecuteSQLString(t *testing.T) {
+	s := newStorage(t)
+	load(t, s, "example.csv", simpleCSV)
+	for _, query := range []string{"select count(*) from example", "count(*) from example", "count(*)", "count(*) from (select *)"} {
+		checkScalar(t, s, query, int64(2))
+	}
+	checkScalar(t, s, "select count(*) from example where cast(a as text) regexp '^1$'", int64(1))
+	result, err := s.Exec("insert into example values (7,8,9)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := result.RowsAffected(); err != nil || n != 1 {
+		t.Fatalf("affected %d rows, want 1: %v", n, err)
+	}
+	checkScalar(t, s, "count(*)", int64(3))
+}
+
+func TestEmptySQL(t *testing.T) {
+	s := newStorage(t)
+	for _, query := range []string{"", " \t\r\n"} {
+		if rows, err := s.ExecuteSQLString(query); err != nil || rows != nil {
+			t.Fatalf("unexpected query output for %q: %v, %v", query, rows, err)
+		}
+		if result, err := s.Exec(query); err != nil || result != nil {
+			t.Fatalf("unexpected exec output for %q: %v, %v", query, result, err)
+		}
 	}
 }
 
 func TestWhitespaceLoadsAsNull(t *testing.T) {
-	data, cols := LoadTestDataAndExecuteQuery(t, whitespaceValuesCSV, "max(a)")
+	s := newStorage(t)
+	load(t, s, "example.csv", "a,b,c\n  , ,\n1,2,3\n4,5,6")
+	checkScalar(t, s, "max(a)", int64(4))
+	checkScalar(t, s, "max(b)", int64(5))
+	checkScalar(t, s, "select count(*) from example where a is null and b is null and c is null", int64(1))
+	checkScalar(t, s, "select count(*) from example where typeof(a) = 'integer' and typeof(b) = 'integer'", int64(2))
+}
 
-	if len(cols) != 1 {
-		t.Fatalf("Expected 1 column, got (%v)", len(cols))
+func TestQuotedIdentifiersAndAppend(t *testing.T) {
+	s := newStorage(t)
+	const name = `sales ]".csv.csv`
+	load(t, s, name, `"unit ]"" cost",qty
+10,2`)
+	load(t, s, name, `"unit ]"" cost",qty
+20,3`)
+	if err := s.LoadInput(csvInput(t, name, `qty,"unit ]"" cost"
+3,20`)); err == nil {
+		t.Fatal("accepted reordered columns")
 	}
+	checkScalar(t, s, `select sum("unit ]"" cost" * qty) from "sales ]"".csv"`, int64(80))
+	checkScalar(t, s, "count(*)", int64(2))
+}
 
-	intVal := data[0]["max(a)"].(int64)
-	if intVal != 4 {
-		t.Fatalf("Expected 4 max value, got (%v)", intVal)
+type failingInput struct{ inputs.Input }
+
+func (in failingInput) ReadRecord() ([]string, error) {
+	row, err := in.Input.ReadRecord()
+	if err == io.EOF {
+		return nil, io.ErrUnexpectedEOF
 	}
+	return row, err
+}
 
-	data, cols = LoadTestDataAndExecuteQuery(t, whitespaceValuesCSV, "typeof(a)")
-
-	if len(cols) != 1 {
-		t.Fatalf("Expected 1 column, got (%v)", len(cols))
+func TestImportRollback(t *testing.T) {
+	s := newStorage(t)
+	if err := s.LoadInput(failingInput{csvInput(t, "broken", simpleCSV)}); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("expected read error, got %v", err)
 	}
-
-	strval := data[0]["typeof(a)"].(string)
-	if strval != "null" {
-		t.Fatalf("Expected null value, got (%v)", strval)
+	load(t, s, "example", simpleCSV)
+	checkScalar(t, s, "select count(*) from sqlite_master where name = 'broken'", int64(0))
+	if _, err := s.Exec("create unique index unique_a on example(a)"); err != nil {
+		t.Fatal(err)
 	}
-
-	strval = data[1]["typeof(a)"].(string)
-	if strval != "integer" {
-		t.Fatalf("Expected integer value, got (%v)", strval)
-	}
-
-	strval = data[2]["typeof(a)"].(string)
-	if strval != "integer" {
-		t.Fatalf("Expected integer value, got (%v)", strval)
-	}
-
-	data, cols = LoadTestDataAndExecuteQuery(t, whitespaceValuesCSV, "max(b)")
-
-	if len(cols) != 1 {
-		t.Fatalf("Expected 1 column, got (%v)", len(cols))
-	}
-
-	intVal = data[0]["max(b)"].(int64)
-	if intVal != 5 {
-		t.Fatalf("Expected 5 max value, got (%v)", intVal)
-	}
-
-	data, cols = LoadTestDataAndExecuteQuery(t, whitespaceValuesCSV, "typeof(b)")
-
-	if len(cols) != 1 {
-		t.Fatalf("Expected 1 column, got (%v)", len(cols))
-	}
-
-	strval = data[0]["typeof(b)"].(string)
-	if strval != "null" {
-		t.Fatalf("Expected null value, got (%v)", strval)
-	}
-
-	strval = data[1]["typeof(b)"].(string)
-	if strval != "integer" {
-		t.Fatalf("Expected integer value, got (%v)", strval)
-	}
-
-	strval = data[2]["typeof(b)"].(string)
-	if strval != "integer" {
-		t.Fatalf("Expected integer value, got (%v)", strval)
+	for _, data := range []string{"a,b,c\n7,8,9\n1,2,3", "a,b,c\n7,8,9\n1,2,3,4"} {
+		if err := s.LoadInput(csvInput(t, "example", data)); err == nil {
+			t.Fatalf("accepted invalid input %q", data)
+		}
+		checkScalar(t, s, "count(*)", int64(2))
 	}
 }
 
-func TestSQLiteStorageExec(t *testing.T) {
-	storage := NewSQLite3Storage(storageOpts)
-	input, fp := NewTestCSVInput()
-	defer fp.Close()
-	defer os.Remove(fp.Name())
-	defer storage.Close()
-
-	storage.LoadInput(input)
-
-	sqlString := "insert into " + storage.firstTableName + " values (7,8,9)"
-
-	result, resultErr := storage.Exec(sqlString)
-
-	if resultErr != nil {
-		t.Fatalf(resultErr.Error())
+func TestSQLiteStorageSaveTo(t *testing.T) {
+	first, second := newStorage(t), newStorage(t)
+	load(t, first, "example", simpleCSV)
+	load(t, second, "example", "a,b,c\n7,8,9")
+	dir := t.TempDir()
+	if err := first.SaveTo(filepath.Join(dir, "missing", "test.db")); err == nil {
+		t.Fatal("saving into a nonexistent directory succeeded")
 	}
+	path := filepath.Join(dir, "saved data.db")
+	checkBackup(t, first, path, 5)
+	checkBackup(t, second, path, 7)
+}
 
-	rowsAffected, rowsErr := result.RowsAffected()
-
-	if rowsErr != nil {
-		t.Fatalf(rowsErr.Error())
+func checkBackup(t *testing.T, s *SQLite3Storage, path string, want int) {
+	t.Helper()
+	if err := s.SaveTo(path); err != nil {
+		t.Fatal(err)
 	}
-
-	if rowsAffected != 1 {
-		t.Fatalf("Expected 1 row affected, got (%v)", rowsAffected)
+	db, err := sql.Open("sqlite3", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var integrity string
+	if err := db.QueryRow("pragma integrity_check").Scan(&integrity); err != nil || integrity != "ok" {
+		t.Fatalf("backup integrity: %q, %v", integrity, err)
+	}
+	var got int
+	if err := db.QueryRow("select sum(a) from example").Scan(&got); err != nil || got != want {
+		t.Fatalf("saved sum = %d, want %d: %v", got, want, err)
 	}
 }

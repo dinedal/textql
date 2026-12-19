@@ -1,283 +1,216 @@
 package storage
 
 import (
-	"bytes"
+	"context"
 	"database/sql"
-	"path"
+	"errors"
+	"fmt"
+	"io"
+	"net/url"
+	"path/filepath"
+	"slices"
 	"strings"
 
-	"log"
-	"regexp"
-
-	"github.com/dinedal/textql/inputs"
-	"github.com/dinedal/textql/sqlparser"
-
-	sqlite3 "github.com/mattn/go-sqlite3"
+	"github.com/dinedal/textql/v2/inputs"
+	"github.com/dinedal/textql/v2/sqlparser"
+	"github.com/mattn/go-sqlite3"
 )
 
-// SQLite3Storage represents a TextQL compatible SQL backend based on in-memory SQLite3
+// SQLite3Storage is an in-memory SQLite database. Close query rows before
+// starting another operation: the database belongs to one connection.
 type SQLite3Storage struct {
-	options        *SQLite3Options
 	db             *sql.DB
-	connID         int
 	firstTableName string
 }
+
+var _ Storage = (*SQLite3Storage)(nil)
 
 // SQLite3Options are options passed into SQLite3 connection as needed.
 type SQLite3Options struct{}
 
-var (
-	sqlite3conn          = []*sqlite3.SQLiteConn{}
-	allWhiteSpace        = regexp.MustCompile("^\\s+$")
-	tableNameCheckRegEx  = regexp.MustCompile(`.*\[.*\].*`)
-	columnNameCheckRegEx = regexp.MustCompile(`.*\[.*\].*`)
-)
-
-type entrypoint struct {
-	lib  string
-	proc string
-}
-
-var libNames = []entrypoint{
-	{"libgo-sqlite3-extension-functions.so", "sqlite3_extension_init"},
-	{"libgo-sqlite3-extension-functions.dylib", "sqlite3_extension_init"},
-	{"libgo-sqlite3-extension-functions.dll", "sqlite3_extension_init"},
-}
-
 func init() {
-	sql.Register("sqlite3_textql",
-		&sqlite3.SQLiteDriver{
-			ConnectHook: func(conn *sqlite3.SQLiteConn) error {
-				for _, v := range libNames {
-					conn.LoadExtension(v.lib, v.proc)
+	sql.Register("sqlite3_textql", &sqlite3.SQLiteDriver{
+		ConnectHook: func(conn *sqlite3.SQLiteConn) error {
+			// The extension is optional and has a platform-specific suffix.
+			for _, suffix := range []string{".so", ".dylib", ".dll"} {
+				if conn.LoadExtension("libgo-sqlite3-extension-functions"+suffix, "sqlite3_extension_init") == nil {
+					break
 				}
-				sqlite3conn = append(sqlite3conn, conn)
-				return conn.RegisterFunc("regexp", regExp, true)
-			},
-		})
+			}
+			return conn.RegisterFunc("regexp", regExp, true)
+		},
+	})
 }
 
-// NewSQLite3StorageWithDefaults returns a SQLite3Storage with the default options.
-func NewSQLite3StorageWithDefaults() *SQLite3Storage {
+// NewSQLite3StorageWithDefaults opens an in-memory database with default options.
+func NewSQLite3StorageWithDefaults() (*SQLite3Storage, error) {
 	return NewSQLite3Storage(&SQLite3Options{})
 }
 
-// NewSQLite3Storage returns a SQLite3Storage with the SQLite3Options provided applied.
-func NewSQLite3Storage(opts *SQLite3Options) *SQLite3Storage {
-	sqlite3Storage := &SQLite3Storage{
-		options:        opts,
-		firstTableName: "",
-	}
-
-	sqlite3Storage.open()
-	return sqlite3Storage
-}
-
-func (sqlite3Storage *SQLite3Storage) open() {
+// NewSQLite3Storage opens an in-memory database.
+func NewSQLite3Storage(_ *SQLite3Options) (*SQLite3Storage, error) {
 	db, err := sql.Open("sqlite3_textql", ":memory:")
-
 	if err != nil {
-		log.Fatalln(err)
+		return nil, err
 	}
+	db.SetMaxOpenConns(1)
+	if err := db.Ping(); err != nil {
+		return nil, errors.Join(err, db.Close())
+	}
+	return &SQLite3Storage{db: db}, nil
+}
 
-	err = db.Ping()
+func quoteIdentifier(name string) string {
+	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
+}
 
+// LoadInput atomically creates a table or appends to one with the same header.
+func (s *SQLite3Storage) LoadInput(input inputs.Input) error {
+	name := input.Name()
+	if ext := filepath.Ext(name); ext != name {
+		name = strings.TrimSuffix(name, ext)
+	}
+	if name == "" || strings.ContainsRune(name, 0) {
+		return fmt.Errorf("invalid table name %q", name)
+	}
+	header := input.Header()
+	if len(header) == 0 {
+		return fmt.Errorf("table %q has no columns", name)
+	}
+	tx, err := s.db.Begin()
 	if err != nil {
-		log.Fatalln(err)
+		return err
 	}
-
-	sqlite3Storage.connID = len(sqlite3conn) - 1
-	sqlite3Storage.db = db
-}
-
-// LoadInput reads the entire Input provided into a table named after the Input name.
-// The name is cooreced into a valid SQLite3 table name prior to use.
-func (sqlite3Storage *SQLite3Storage) LoadInput(input inputs.Input) {
-	tableName := strings.Replace(input.Name(), path.Ext(input.Name()), "", -1)
-	sqlite3Storage.createTable(tableName, input.Header(), false)
-
-	tx, txErr := sqlite3Storage.db.Begin()
-
-	if txErr != nil {
-		log.Fatalln(txErr)
+	defer tx.Rollback()
+	table := quoteIdentifier(name)
+	if err := prepareTable(tx, table, header); err != nil {
+		return fmt.Errorf("prepare table %q: %w", name, err)
 	}
-
-	stmt := sqlite3Storage.createLoadStmt(tableName, len(input.Header()), tx)
-
-	row := input.ReadRecord()
-	for {
-		if row == nil {
-			break
-		}
-		sqlite3Storage.loadRow(tableName, len(input.Header()), row, tx, stmt, true)
-		row = input.ReadRecord()
+	if err := insertRows(tx, table, len(header), input); err != nil {
+		return fmt.Errorf("load table %q: %w", name, err)
 	}
-	stmt.Close()
-	tx.Commit()
-
-	if sqlite3Storage.firstTableName == "" {
-		sqlite3Storage.firstTableName = tableName
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit table %q: %w", name, err)
 	}
-}
-
-func (sqlite3Storage *SQLite3Storage) createTable(tableName string, columnNames []string, verbose bool) error {
-	var buffer bytes.Buffer
-
-	if tableNameCheckRegEx.FindString(tableName) != "" {
-		log.Fatalln("Invalid table name", tableName)
+	if s.firstTableName == "" {
+		s.firstTableName = name
 	}
-
-	buffer.WriteString("CREATE TABLE IF NOT EXISTS [" + (tableName) + "] (")
-
-	for i, col := range columnNames {
-		if columnNameCheckRegEx.FindString(col) != "" {
-			log.Fatalln("Invalid table name", col)
-		}
-
-		buffer.WriteString("[" + col + "] NUMERIC")
-
-		if i != len(columnNames)-1 {
-			buffer.WriteString(", ")
-		}
-	}
-
-	buffer.WriteString(");")
-
-	_, err := sqlite3Storage.db.Exec(buffer.String())
-
-	if err != nil {
-		log.Fatalln(err)
-	}
-
-	if verbose {
-		log.Println(buffer.String())
-	}
-
-	return err
-}
-
-func (sqlite3Storage *SQLite3Storage) createLoadStmt(tableName string, colCount int, db *sql.Tx) *sql.Stmt {
-	if colCount == 0 {
-		log.Fatalln("Nothing to build insert with!")
-	}
-	var buffer bytes.Buffer
-
-	buffer.WriteString("INSERT INTO [" + (tableName) + "] VALUES (")
-	// Don't write the comma for the last column
-	for i := 1; i <= colCount; i++ {
-		buffer.WriteString("nullif(?,'')")
-		if i != colCount {
-			buffer.WriteString(", ")
-		}
-	}
-
-	buffer.WriteString(");")
-
-	stmt, err := db.Prepare(buffer.String())
-
-	if err != nil {
-		log.Fatalln(err)
-	}
-	return stmt
-}
-
-func (sqlite3Storage *SQLite3Storage) loadRow(tableName string, colCount int, values []string, db *sql.Tx, stmt *sql.Stmt, verbose bool) error {
-	if len(values) == 0 || colCount == 0 {
-		return nil
-	}
-
-	var vals []interface{}
-
-	for i := 0; i < colCount; i++ {
-		if allWhiteSpace.MatchString(values[i]) {
-			vals = append(vals, "")
-		} else {
-			vals = append(vals, values[i])
-		}
-	}
-
-	_, err := stmt.Exec(vals...)
-
-	if err != nil && verbose {
-		log.Printf("Bad row: %v\n", err)
-	}
-
-	return err
-}
-
-// ExecuteSQLString maps the sqlQuery provided from short hand TextQL to SQL, then
-// applies the query to the sqlite3 in memory database, and lastly returns the sql.Rows
-// that resulted from the executing query.
-func (sqlite3Storage *SQLite3Storage) ExecuteSQLString(sqlQuery string) (*sql.Rows, error) {
-	var result *sql.Rows
-	var err error
-
-	if strings.Trim(sqlQuery, " ") != "" {
-		implictFromSQL := sqlparser.Magicify(sqlQuery, sqlite3Storage.firstTableName)
-		result, err = sqlite3Storage.db.Query(implictFromSQL)
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	return result, nil
-}
-
-// Exec maps the sqlQuery provided from short hand TextQL to SQL, then
-// applies the query to the sqlite3 in memory database, and lastly returns the sql.Result
-// that resulted from the executing query.
-func (sqlite3Storage *SQLite3Storage) Exec(sqlQuery string) (sql.Result, error) {
-	var result sql.Result
-	var err error
-
-	if strings.Trim(sqlQuery, " ") != "" {
-		implictFromSQL := sqlparser.Magicify(sqlQuery, sqlite3Storage.firstTableName)
-		result, err = sqlite3Storage.db.Exec(implictFromSQL)
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	return result, nil
-}
-
-// SaveTo saves the current in memory database to the path provided as a string.
-func (sqlite3Storage *SQLite3Storage) SaveTo(path string) error {
-	backupDb, openErr := sql.Open("sqlite3_textql", path)
-	if openErr != nil {
-		return openErr
-	}
-
-	backupPingErr := backupDb.Ping()
-	if backupPingErr != nil {
-		return backupPingErr
-	}
-	backupConnID := len(sqlite3conn) - 1
-
-	backup, backupStartErr := sqlite3conn[backupConnID].Backup("main", sqlite3conn[sqlite3Storage.connID], "main")
-	if backupStartErr != nil {
-		return backupStartErr
-	}
-
-	_, backupPerformError := backup.Step(-1)
-	if backupPerformError != nil {
-		return backupPerformError
-	}
-
-	backupFinishError := backup.Finish()
-	if backupFinishError != nil {
-		return backupFinishError
-	}
-
-	backupCloseError := backupDb.Close()
-	if backupCloseError != nil {
-		return backupCloseError
-	}
-
 	return nil
 }
 
-// Close will close the current database
-func (sqlite3Storage *SQLite3Storage) Close() {
-	sqlite3Storage.db.Close()
+func prepareTable(tx *sql.Tx, table string, header []string) error {
+	columns := make([]string, len(header))
+	for i, name := range header {
+		if strings.ContainsRune(name, 0) {
+			return fmt.Errorf("invalid column name %q", name)
+		}
+		columns[i] = quoteIdentifier(name) + " NUMERIC"
+	}
+	if _, err := tx.Exec("CREATE TABLE IF NOT EXISTS " + table + " (" + strings.Join(columns, ", ") + ")"); err != nil {
+		return err
+	}
+	// Inserts are positional, so a different column order would corrupt data.
+	rows, err := tx.Query("SELECT * FROM " + table + " LIMIT 0")
+	if err != nil {
+		return err
+	}
+	names, err := rows.Columns()
+	if err := errors.Join(err, rows.Close()); err != nil {
+		return err
+	}
+	if !slices.Equal(names, header) {
+		return fmt.Errorf("columns %q do not match existing columns %q", header, names)
+	}
+	return nil
+}
+
+func insertRows(tx *sql.Tx, table string, width int, input inputs.Input) (err error) {
+	stmt, err := tx.Prepare("INSERT INTO " + table + " VALUES (?" + strings.Repeat(",?", width-1) + ")")
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, stmt.Close()) }()
+	args := make([]any, width)
+	for n := 1; ; n++ {
+		row, err := input.ReadRecord()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("record %d: %w", n, err)
+		}
+		if len(row) != width {
+			return fmt.Errorf("record %d: got %d fields, expected %d", n, len(row), width)
+		}
+		for i, value := range row {
+			if strings.TrimSpace(value) == "" {
+				args[i] = nil
+			} else {
+				args[i] = value
+			}
+		}
+		if _, err := stmt.Exec(args...); err != nil {
+			return fmt.Errorf("record %d: %w", n, err)
+		}
+	}
+}
+
+// ExecuteSQLString expands TextQL shorthand and returns rows for the caller to close.
+func (s *SQLite3Storage) ExecuteSQLString(query string) (*sql.Rows, error) {
+	if strings.TrimSpace(query) == "" {
+		return nil, nil
+	}
+	return s.db.Query(sqlparser.Magicify(query, s.firstTableName))
+}
+
+// Exec expands TextQL shorthand and executes a statement without returning rows.
+func (s *SQLite3Storage) Exec(query string) (sql.Result, error) {
+	if strings.TrimSpace(query) == "" {
+		return nil, nil
+	}
+	return s.db.Exec(sqlparser.Magicify(query, s.firstTableName))
+}
+
+// SaveTo copies the database to a file using SQLite's online backup API.
+func (s *SQLite3Storage) SaveTo(path string) (err error) {
+	if path == "" || strings.ContainsRune(path, 0) {
+		return fmt.Errorf("invalid database path %q", path)
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return err
+	}
+	// Escape filename characters that would otherwise be parsed as DSN options.
+	// A Windows drive letter belongs in the URI path, not the authority.
+	filename := filepath.ToSlash(abs)
+	if !strings.HasPrefix(filename, "/") {
+		filename = "/" + filename
+	}
+	uri := url.URL{Scheme: "file", Path: filename}
+	src, err := s.db.Conn(context.Background())
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, src.Close()) }()
+	dst, err := (&sqlite3.SQLiteDriver{}).Open(uri.String())
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, dst.Close()) }()
+	return src.Raw(func(conn any) error {
+		backup, err := dst.(*sqlite3.SQLiteConn).Backup("main", conn.(*sqlite3.SQLiteConn), "main")
+		if err != nil {
+			return err
+		}
+		done, err := backup.Step(-1)
+		if err == nil && !done {
+			err = errors.New("incomplete SQLite backup: database busy or locked")
+		}
+		return errors.Join(err, backup.Finish())
+	})
+}
+
+// Close releases the in-memory database.
+func (s *SQLite3Storage) Close() error {
+	return s.db.Close()
 }

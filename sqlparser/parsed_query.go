@@ -10,7 +10,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/dinedal/textql/sqlparser/sqltypes"
+	"github.com/dinedal/textql/v2/sqlparser/sqltypes"
 )
 
 type bindLocation struct {

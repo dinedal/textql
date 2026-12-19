@@ -1,0 +1,139 @@
+package main
+
+import (
+	"bytes"
+	"database/sql"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func fixture(t *testing.T, name, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// A regular file models redirected stdin; the null device models no pipe.
+func invoke(t *testing.T, stdin string, args ...string) (int, string, string) {
+	t.Helper()
+	file, err := os.Open(stdin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	var out, diag bytes.Buffer
+	code := run(args, file, &out, &diag)
+	return code, out.String(), diag.String()
+}
+
+func success(t *testing.T, stdin, want string, args ...string) {
+	t.Helper()
+	code, out, diag := invoke(t, stdin, args...)
+	if code != 0 || out != want || diag != "" {
+		t.Fatalf("%q: exit %d, stdout %q (want %q), stderr %q", args, code, out, want, diag)
+	}
+}
+
+func TestQueries(t *testing.T) {
+	file := fixture(t, "1234.csv", "\ufeffFirst Name,Family Name,n\nAda,Lovelace,6\nGrace,Hopper,7\n")
+	success(t, file, "13\n", "-header", "-sql", "select sum(n) from stdin;\n")
+	success(t, os.DevNull, "2\n", "-header", "-sql", "count(1)", file)
+	success(t, file, "Ada\nGrace\n", "-header", "-sql", "select [First Name]")
+	success(t, file, "Ada Lovelace\nGrace Hopper\n", "-header", "-sql", `select "First Name" || ' ' || "Family Name" from stdin`)
+	success(t, file, "Ada Lovelace\nGrace Hopper\n", "-header", "-sql", `concat("First Name", ' ', "Family Name")`)
+	success(t, file, "+0000-00-01 00:00:00.000\n", "-header", "-sql", `select timediff('2026-01-02','2026-01-01') limit 1`)
+	query := fixture(t, "query.sql", "-- opening; note\nUPDATE stdin SET n = n+1; SELECT 'it''s;a', sum(n) FROM stdin;\n\n")
+	success(t, file, "it's;a,15\n", "-header", "-sqlfile", query)
+	success(t, file, "13\n", "-header", "-sqlfile", query, "-sql", "sum(n)")
+}
+
+func TestQuotedColumnNames(t *testing.T) {
+	file := fixture(t, "source.csv", "Parent First Name,Parent Email,Student Email\nAda,a@x,a@x\nGrace,g@x,s@x\n")
+	query := `SELECT trim("Parent First Name"), "Parent Email" NOT IN (SELECT "Student Email" FROM source) AS notin FROM source`
+	success(t, os.DevNull, "Ada,0\nGrace,1\n", "-header", "-sql", query, file)
+}
+
+func TestFileAndTableOutput(t *testing.T) {
+	people := fixture(t, "people.tsv", "id\tname\n1\tAda\n2\tGrace\n")
+	orders := fixture(t, "orders.tsv", "id\tqty\n2\t10\n")
+	out := filepath.Join(t.TempDir(), "data.txt")
+	success(t, os.DevNull, "", "-header", "-dlm", "tab", "-sql", "select name,qty from people join sales using(id)", "-output-header", "-output-dlm", "0x7c", "-output-file", out, people, "sales:"+orders)
+	if got, err := os.ReadFile(out); err != nil || string(got) != "name|qty\nGrace|10\n" {
+		t.Fatalf("file output %q, error %v", got, err)
+	}
+	code, pretty, diag := invoke(t, people, "-header", "-dlm", "tab", "-pretty", "-sql", "select name where id=1; select name where id=2")
+	if code != 0 || strings.Count(pretty, "Ada") != 1 || strings.Count(pretty, "Grace") != 1 {
+		t.Fatalf("unexpected tables: %q (%s)", pretty, diag)
+	}
+}
+
+func TestSavingWithoutOutput(t *testing.T) {
+	file := fixture(t, "numbers.csv", "n\n6\n7\n")
+	for _, tc := range []struct {
+		args []string
+		sum  int
+	}{
+		{nil, 13},
+		{[]string{"-sql", "select *; update numbers set n=n+1; select *", "-output-file="}, 15},
+	} {
+		path := filepath.Join(t.TempDir(), "saved data.db")
+		args := append([]string{"-header", "-save-to", path}, tc.args...)
+		success(t, os.DevNull, "", append(args, file)...)
+		db, err := sql.Open("sqlite3", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var sum int
+		err = db.QueryRow("select sum(n) from numbers").Scan(&sum)
+		db.Close()
+		if err != nil || sum != tc.sum {
+			t.Fatalf("saved sum = %d, want %d: %v", sum, tc.sum, err)
+		}
+	}
+}
+
+func TestConsoleWithoutSQL(t *testing.T) {
+	if _, err := exec.LookPath("sqlite3"); err != nil {
+		t.Skip("console integration needs the optional sqlite3 executable")
+	}
+	file := fixture(t, "numbers.csv", "n\n6\n7\n")
+	path := filepath.Join(t.TempDir(), "saved.db")
+	success(t, os.DevNull, "", "-header", "-console", "-save-to", path, file)
+	got, err := exec.Command("sqlite3", path, "select sum(n) from numbers").Output()
+	if err != nil || strings.TrimSpace(string(got)) != "13" {
+		t.Fatalf("sqlite3 read %q: %v", got, err)
+	}
+	success(t, os.DevNull, "", "-header", "-console", file)
+}
+
+func TestDiagnostics(t *testing.T) {
+	file := fixture(t, "example.csv", "n\n1\n")
+	empty := fixture(t, "empty.csv", "")
+	missing := filepath.Join(t.TempDir(), "missing", "file")
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"-save-to", missing, file}, "save "},
+		{[]string{"-sqlfile", missing, file}, "missing"},
+		{[]string{"-sql", "*", empty}, "empty input"},
+		{[]string{"-sql", "select unknown", file}, "no such column"},
+		{[]string{"-sql", "select 'unterminated", file}, "unrecognized token"},
+		{[]string{"-sql", "select abs(-9223372036854775808)", file}, "overflow"},
+		{[]string{"-header", file}, "specify -sql"},
+	} {
+		code, out, diag := invoke(t, os.DevNull, tc.args...)
+		if code != 1 || out != "" || !strings.Contains(diag, tc.want) {
+			t.Fatalf("%q: exit %d, stdout %q, stderr %q; want %q", tc.args, code, out, diag, tc.want)
+		}
+	}
+	if code, out, diag := invoke(t, file, "-quiet", "-console"); code == 0 || out != "" || diag != "" {
+		t.Fatalf("-quiet -console with stdin: exit %d, stdout %q, stderr %q", code, out, diag)
+	}
+}

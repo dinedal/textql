@@ -1,9 +1,10 @@
-module github.com/dinedal/textql
+module github.com/dinedal/textql/v2
 
-go 1.13
+go 1.26.0
 
 require (
-	github.com/mattn/go-runewidth v0.0.2 // indirect
-	github.com/mattn/go-sqlite3 v2.0.3+incompatible
-	github.com/olekukonko/tablewriter v0.0.0-20180506121414-d4647c9c7a84
+	github.com/mattn/go-sqlite3 v1.14.55
+	github.com/olekukonko/tablewriter v0.0.5
 )
+
+require github.com/mattn/go-runewidth v0.0.9 // indirect

@@ -9,7 +9,7 @@ package sqlparser
 import (
 	"fmt"
 
-	"github.com/dinedal/textql/sqlparser/sqltypes"
+	"github.com/dinedal/textql/v2/sqlparser/sqltypes"
 )
 
 // GetTableName returns the table name from the SimpleTableExpr

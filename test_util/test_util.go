@@ -1,13 +1,21 @@
 package test_util
 
 import (
-	"io/ioutil"
 	"os"
+	"path/filepath"
+	"testing"
 )
 
-func OpenFileFromString(contents string) *os.File {
-	f, _ := ioutil.TempFile("./", "csv")
-	f.WriteString(contents)
-	f.Seek(0, 0)
+func OpenFileFromString(t *testing.T, contents string) *os.File {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "example.csv")
+	if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.Close() })
 	return f
 }
