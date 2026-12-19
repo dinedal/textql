@@ -2,7 +2,7 @@
 
 ## 2.1.0
 
-TextQL now ships native Linux and macOS archives for amd64 and arm64, SHA-256 checksums, and a non-root Docker image for both Linux architectures. The binary is still named `textql`.
+TextQL now ships native archives for Linux and macOS (amd64 and arm64) and Windows (amd64), SHA-256 checksums, and a non-root Docker image for both Linux architectures. The binary is still named `textql`.
 
 - Install with `CGO_ENABLED=1 go install github.com/dinedal/textql/v2@v2.1.0` using Go 1.26+ and a C compiler, or download a binary. No Glide or `go get` is required.
 - Run SQL from a file with `-sqlfile`, assign table names with `table:path`, format tables with `-pretty`, and use `REGEXP` or the optional SQLite extension functions. These changes were previously available only from source.

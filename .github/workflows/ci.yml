@@ -31,6 +31,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.27.x'
+          check-latest: true
       - run: make fmt-check
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
@@ -53,6 +54,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ matrix.go }}
+          check-latest: true
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y sqlite3
       - run: go vet ./...
@@ -65,11 +67,24 @@ jobs:
           tar -xzf build/*.tar.gz -C unpacked
           result=$(printf 'name\nAda\n' | unpacked/textql -header -sql 'select name')
           test "$result" = Ada
-      - if: runner.os != 'Windows' && matrix.go == '1.27.x'
+      - if: runner.os == 'Windows'
+        run: |
+          $version = (Get-Content VERSION -Raw).Trim()
+          $archive = "build/textql_${version}_windows_amd64.zip"
+          go build -trimpath -o build/textql.exe .
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Compress-Archive -Path build/textql.exe, LICENSE, THIRD_PARTY_NOTICES, man/textql.1 -DestinationPath $archive
+          Expand-Archive $archive -DestinationPath unpacked
+          if ((& ./unpacked/textql.exe -version) -ne $version) { throw "Wrong version" }
+          $result = "name`nAda" | & ./unpacked/textql.exe -header -sql 'select name'
+          if ($LASTEXITCODE -or $result -ne 'Ada') { throw "Archive smoke test failed: $result" }
+      - if: matrix.go == '1.27.x'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: binary-${{ matrix.runner }}
-          path: build/*.tar.gz
+          path: |
+            build/*.tar.gz
+            build/*.zip
           if-no-files-found: error
 
   image:
@@ -109,7 +124,7 @@ jobs:
           path: notes
       - run: |
           version=${{ needs.check.outputs.version }}
-          sha256sum textql_"$version"_{darwin,linux}_{amd64,arm64}.tar.gz > checksums.txt
+          sha256sum textql_"$version"_{darwin,linux}_{amd64,arm64}.tar.gz textql_"$version"_windows_amd64.zip > checksums.txt
           awk -v heading="## $version" '/^## / { if (found) exit; found = ($0 == heading); next } found' notes/CHANGELOG.md > release.md
           test -s release.md
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -117,12 +132,14 @@ jobs:
           name: release
           path: |
             *.tar.gz
+            *.zip
             checksums.txt
             release.md
 
   publish:
     if: github.ref_type == 'tag' && github.event_name == 'push'
     needs: [check, package, image]
+    concurrency: publish-release
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -138,8 +155,19 @@ jobs:
         with:
           pattern: image-*
           merge-multiple: true
-      - run: |
+      - shell: bash
+        run: |
           sha256sum --check checksums.txt
+          published=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
+            --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name | ltrimstr("v")' | sort -V)
+          if grep -Fxq "$VERSION" <<< "$published"; then
+            echo "Version $VERSION has already been released" >&2
+            exit 1
+          fi
+          latest=false
+          if printf '%s\n' "$published" "$VERSION" | sort -V -C; then
+            latest=true
+          fi
           image=ghcr.io/${GITHUB_REPOSITORY,,}
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           for arch in amd64 arm64; do
@@ -147,7 +175,10 @@ jobs:
             docker tag "textql:$arch" "$image:$VERSION-$arch"
             docker push "$image:$VERSION-$arch"
           done
-          docker buildx imagetools create -t "$image:$VERSION" -t "$image:latest" \
+          docker buildx imagetools create -t "$image:$VERSION" \
             "$image:$VERSION-amd64" "$image:$VERSION-arm64"
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --notes-file release.md *.tar.gz checksums.txt
+            --latest="$latest" --verify-tag --notes-file release.md *.tar.gz *.zip checksums.txt
+          if [[ $latest == true ]]; then
+            docker buildx imagetools create -t "$image:latest" "$image:$VERSION"
+          fi

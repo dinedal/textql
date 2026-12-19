@@ -13,7 +13,7 @@ printf '6\n7\n' | build/textql -sql 'sum(c0)'
 
 The example should print `13`. Format changed Go files with `gofmt`. Include a small regression case for a bug and check both output and exit status for CLI changes. Use synthetic input, not customer data. For flag changes update the README and `man/textql.1.ronn`; run `make man` with [ronn-ng](https://github.com/apjanke/ronn-ng) 0.9.1 and include the generated files.
 
-For container changes, run `docker build -t textql .` and `make docker-test`. CI tests Linux, macOS and Windows. Release archives target Linux and macOS on amd64 and arm64.
+For container changes, run `docker build -t textql .` and `make docker-test`. CI tests and packages Linux and macOS on amd64 and arm64, and Windows on amd64.
 
 ## Releases
 
