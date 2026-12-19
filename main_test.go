@@ -83,6 +83,11 @@ func TestSQLiteBindingsInDerivedTables(t *testing.T) {
 		success(t, file, "2\n", "-header", "-sql", "select count(*) from stdin, "+source)
 	}
 	success(t, file, "1\n1\n", "-header", "-sql", "select (select count(*) from (select c0)) from stdin")
+	success(t, file, "2\n", "-header", "-sql", "select n from (select (select count(*) from (select c0)) as n)")
+	success(t, file, "2\n", "-header", "-sql", "select n from (select (select count(*) from (select c0)) as n) join (select 1)")
+	success(t, file, "1\n1\n", "-header", "-sql", `select [length("c0")] from (select length("c0") from stdin) join (select 1)`)
+	success(t, file, "1\n1\n1\n1\n", "-header", "-sql", `select [length("c0")] from (select length("c0") from stdin) join (select x)`)
+	success(t, file, "literal\n", "-header", "-sql", `select "literal" from (select 1)`)
 	success(t, file, "1\n2\n", "-header", "-sql", "select c0 from stdin where exists (select 1 from (select c0) where c0=stdin.c0)")
 	success(t, file, "1\n2\n", "-header", "-sql", "select c0 from stdin where c0 in (select * from (select c0))")
 	success(t, file, "1,1\n2,1\n", "-header", "-sql", "select c0, (select 1 union select 2)")

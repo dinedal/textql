@@ -99,6 +99,7 @@ func TestExecResolvesCurrentSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkScalar(t, s, "select sum(qty) from (select qty)", int64(5))
+	checkScalar(t, s, "select n from (select (select count(*) from (select qty)) as n)", int64(2))
 }
 
 func TestEmptySQL(t *testing.T) {

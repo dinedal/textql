@@ -1,6 +1,9 @@
 package sqlparser
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // Magicify adds SELECT and FROM to simple TextQL queries without reformatting
 // SQLite identifiers, literals or operators. It assumes unbound names refer to
@@ -9,8 +12,8 @@ func Magicify(sql, tableName string) string {
 	return Expand(sql, tableName, nil)
 }
 
-// Expand asks resolves whether a SELECT can be prepared without adding an input
-// to its derived tables. A nil resolver uses only the syntactic shorthand rules.
+// Expand uses SQLite preparation to decide which derived tables require an
+// input. A nil resolver uses only the syntactic shorthand rules.
 func Expand(sql, tableName string, resolves func(string) bool) string {
 	if tableName == "" {
 		return sql
@@ -21,7 +24,8 @@ func Expand(sql, tableName string, resolves func(string) bool) string {
 	}
 	current := scope{source: true}
 	var parents []scope
-	var nested []int
+	type site struct{ at, depth int }
+	var nested []site
 	selectAt, fromAt := -1, -1
 	var prev, beforePrev string
 	var depth, lastEnd int
@@ -72,7 +76,7 @@ func Expand(sql, tableName string, resolves func(string) bool) string {
 					if depth == 0 {
 						fromAt = lastEnd
 					} else if resolves != nil || current.column {
-						nested = append(nested, lastEnd)
+						nested = append(nested, site{lastEnd, depth})
 					}
 				}
 				current.from, current.done = false, true
@@ -104,7 +108,7 @@ func Expand(sql, tableName string, resolves func(string) bool) string {
 		return sql
 	}
 	from := ` FROM "` + strings.ReplaceAll(tableName, `"`, `""`) + `"`
-	render := func(sites []int) string {
+	render := func(sites []site) string {
 		var out strings.Builder
 		copied := 0
 		insert := func(at int, text string) {
@@ -116,7 +120,8 @@ func Expand(sql, tableName string, resolves func(string) bool) string {
 			insert(selectAt, "SELECT ")
 		}
 		root := fromAt
-		for _, at := range sites {
+		for _, site := range sites {
+			at := site.at
 			if at < 0 {
 				continue
 			}
@@ -129,7 +134,7 @@ func Expand(sql, tableName string, resolves func(string) bool) string {
 		if root >= 0 {
 			insert(root, from)
 		}
-		if copied == 0 && out.Len() == 0 {
+		if out.Len() == 0 {
 			return sql
 		}
 		out.WriteString(sql[copied:])
@@ -142,20 +147,36 @@ func Expand(sql, tableName string, resolves func(string) bool) string {
 	// Let SQLite resolve aliases, correlated references, rowid and schema
 	// changes before supplying any nested FROM. Never execute a probe.
 	plain := render(nil)
-	if resolves(strictIdentifiers(plain)) {
+	check := resolves
+	// Requoting can itself change generated column names or invalidate a
+	// SQLite string fallback. Only use strict probes if the expansion binds.
+	if strings.Contains(sql, `"`) && resolves(strictIdentifiers(render(nested))) {
+		check = func(query string) bool { return resolves(strictIdentifiers(query)) }
+	}
+	if check(plain) {
 		return plain
 	}
-	// Multiple sources can mix complete SQLite and shorthand. Omit each
-	// optional FROM unless the statement actually needs that binding.
+	// Drop enclosing inputs first: otherwise an inner column can bind to an
+	// invented outer table, turning shorthand into a correlated subquery.
 	if len(nested) > 1 {
-		for i, at := range nested {
-			nested[i] = -1
-			if !resolves(strictIdentifiers(render(nested))) {
-				nested[i] = at
+		order := make([]int, len(nested))
+		for i := range order {
+			order[i] = i
+		}
+		slices.SortStableFunc(order, func(i, j int) int { return nested[i].depth - nested[j].depth })
+		for _, i := range order {
+			at := nested[i].at
+			nested[i].at = -1
+			if !check(render(nested)) {
+				nested[i].at = at
 			}
 		}
 	}
-	return render(nested)
+	expanded := render(nested)
+	if !check(expanded) {
+		return plain
+	}
+	return expanded
 }
 
 // SQLite can interpret an unbound double-quoted identifier as a string. Use
@@ -184,14 +205,22 @@ func strictIdentifiers(sql string) string {
 	return out.String()
 }
 
+func constant(token string) bool {
+	switch strings.ToLower(token) {
+	case "true", "false", "null", "current_timestamp", "current_date", "current_time":
+		return true
+	}
+	return false
+}
+
 func columnReference(before, token, after string) bool {
-	if token == "" || after == "(" || strings.EqualFold(before, "as") {
+	if token == "" || after == "(" || strings.EqualFold(before, "as") || strings.EqualFold(before, "collate") {
 		return false
 	}
 	if token == "*" {
 		return strings.EqualFold(before, "select") || strings.EqualFold(before, "distinct") || before == "," || before == "."
 	}
-	if before != "" && (before[0] >= '0' && before[0] <= '9' || before[0] == '\'' || before == ")") {
+	if before != "" && (before[0] >= '0' && before[0] <= '9' || before[0] == '\'' || before == ")" || constant(before)) {
 		return false // implicit alias
 	}
 	switch token[0] {
@@ -201,11 +230,6 @@ func columnReference(before, token, after string) bool {
 	if !wordByte(token[0]) || token[0] >= '0' && token[0] <= '9' || strings.HasPrefix(after, "'") {
 		return false
 	}
-	name := strings.ToLower(token)
-	switch name {
-	case "true", "false", "current_timestamp", "current_date", "current_time":
-		return false
-	}
-	_, keyword := keywords[name]
-	return !keyword
+	_, keyword := keywords[strings.ToLower(token)]
+	return !keyword && !constant(token) && !strings.EqualFold(token, "collate")
 }
