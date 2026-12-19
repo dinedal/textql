@@ -1,6 +1,7 @@
 package outputs
 
 import (
+	"bufio"
 	"database/sql"
 	"errors"
 	"io"
@@ -21,7 +22,7 @@ func TestCSVAfterIterationError(t *testing.T) {
 	}
 	defer db.Close()
 	var buf strings.Builder
-	out := NewCSVOutput(&CSVOutputOptions{WriteTo: &buf, Separator: ',', WriteHeader: true})
+	out := NewCSVOutput(&CSVOutputOptions{WriteTo: bufio.NewWriter(&buf), Separator: ',', WriteHeader: true})
 	rows, err := db.Query("select 1 union all select abs(-9223372036854775808)")
 	if err != nil {
 		t.Fatal(err)
@@ -46,8 +47,9 @@ func TestOutputErrors(t *testing.T) {
 	}
 	defer db.Close()
 	for name, output := range map[string]Output{
-		"csv":    NewCSVOutput(&CSVOutputOptions{WriteTo: fullDisk{}, Separator: ','}),
-		"pretty": NewPrettyCSVOutput(&PrettyCSVOutputOptions{WriteTo: fullDisk{}}),
+		"csv":      NewCSVOutput(&CSVOutputOptions{WriteTo: fullDisk{}, Separator: ','}),
+		"buffered": NewCSVOutput(&CSVOutputOptions{WriteTo: bufio.NewWriter(fullDisk{}), Separator: ','}),
+		"pretty":   NewPrettyCSVOutput(&PrettyCSVOutputOptions{WriteTo: fullDisk{}}),
 	} {
 		t.Run(name, func(t *testing.T) {
 			// Return one row before overflowing so the error occurs during iteration.

@@ -3,9 +3,9 @@ package sqlparser
 import "strings"
 
 // Magicify supplies an omitted SELECT and FROM for simple TextQL queries.
-// Insert into the original SQL: formatting the legacy parser's AST changes
-// SQLite quoted identifiers, aliases and operators.
-func Magicify(sql string, tableName string) string {
+// Columns identify input references in derived tables. Insert into the original
+// SQL: formatting the legacy parser's AST changes SQLite identifiers and operators.
+func Magicify(sql string, tableName string, columns ...string) string {
 	if tableName == "" {
 		return sql
 	}
@@ -20,9 +20,16 @@ func Magicify(sql string, tableName string) string {
 		copied = at
 	}
 
+	// Parentheses can introduce a function, a scalar query or a table source.
+	// Only table sources that reference input columns need nested shorthand.
+	type scope struct {
+		depth                         int
+		source, usesInput, from, done bool
+	}
+	current := scope{source: true, usesInput: true}
+	var parents []scope
 	var prev, beforePrev string
-	var depth, selectDepth, lastEnd int
-	var needsFrom bool
+	var depth, lastEnd int
 	for pos, token := range sqlTokens(sql) {
 		if token == "" || prev == ";" {
 			return sql
@@ -40,31 +47,40 @@ func Magicify(sql string, tableName string) string {
 				out.WriteString("SELECT ")
 				copied = pos
 			}
-			needsFrom = true
 		} else if strings.EqualFold(prev, "replace") && beforePrev == "" && token != "(" {
 			return sql // REPLACE statement rather than the replace() function
 		}
 
-		// Only a direct FROM (SELECT column ...) can use nested shorthand.
-		// Scalar and joined subqueries must not acquire extra input rows.
-		if depth == 1 && !needsFrom && prev == "(" && strings.EqualFold(beforePrev, "from") &&
-			strings.EqualFold(token, "select") && columnProjection(sql[pos+len(token):]) {
-			selectDepth, needsFrom = depth, true
+		if prev == "(" && strings.EqualFold(token, "select") {
+			source := depth == current.depth+1 && current.from &&
+				(strings.EqualFold(beforePrev, "from") || strings.EqualFold(beforePrev, "join") || beforePrev == ",")
+			parents = append(parents, current)
+			current = scope{depth: depth, source: source}
 		}
-		if depth == selectDepth {
+		if current.source && !current.done && !current.usesInput {
+			// Test the preceding token so function names and AS aliases don't
+			// count as column references, nor does the star in count(*).
+			if prev == "*" {
+				current.usesInput = depth == current.depth && (strings.EqualFold(beforePrev, "select") ||
+					strings.EqualFold(beforePrev, "distinct") || beforePrev == "," || beforePrev == ".")
+			} else if token != "(" && !strings.EqualFold(beforePrev, "as") && !strings.EqualFold(prev, "select") {
+				current.usesInput = inputColumn(prev, columns)
+			}
+		}
+		if depth == current.depth {
 			switch {
 			case strings.EqualFold(token, "union"), strings.EqualFold(token, "except"), strings.EqualFold(token, "intersect"):
 				return sql
 			case strings.EqualFold(token, "from"):
 				if !strings.EqualFold(prev, "distinct") {
-					needsFrom = false
+					current.from, current.done = true, true
 				}
 			case strings.EqualFold(token, "where"), strings.EqualFold(token, "group"), strings.EqualFold(token, "having"),
 				strings.EqualFold(token, "order"), strings.EqualFold(token, "limit"), token == ")", token == ";":
-				if needsFrom {
+				if !current.done && current.usesInput {
 					insertFrom(lastEnd)
-					needsFrom = false
 				}
+				current.from, current.done = false, true
 			}
 		}
 		switch token {
@@ -75,17 +91,18 @@ func Magicify(sql string, tableName string) string {
 			if depth < 0 {
 				return sql
 			}
-			if depth < selectDepth {
-				selectDepth = depth
+			if depth < current.depth {
+				current = parents[len(parents)-1]
+				parents = parents[:len(parents)-1]
 			}
 		}
 		beforePrev, prev = prev, token
 		lastEnd = pos + len(token)
 	}
-	if depth != 0 {
+	if prev == "" || depth != 0 {
 		return sql
 	}
-	if needsFrom {
+	if !current.done && current.usesInput {
 		insertFrom(lastEnd)
 	}
 	if out.Len() == 0 {
@@ -95,24 +112,23 @@ func Magicify(sql string, tableName string) string {
 	return out.String()
 }
 
-// A bare column or wildcard needs an input table. Literals and function calls
-// such as SELECT 1 and SELECT count(*) are complete SQLite queries on their own.
-func columnProjection(sql string) bool {
-	first := true
-	for _, token := range sqlTokens(sql) {
-		if !first {
-			return token != "(" && !strings.HasPrefix(token, "'")
+func inputColumn(token string, columns []string) bool {
+	if token == "" {
+		return false
+	}
+	switch c := token[0]; c {
+	case '"', '`':
+		token = strings.ReplaceAll(token[1:len(token)-1], token[:1]+token[:1], token[:1])
+	case '[':
+		token = token[1 : len(token)-1]
+	default:
+		if !wordByte(c) || c >= '0' && c <= '9' {
+			return false
 		}
-		first = false
-		if token == "*" {
+	}
+	for _, name := range columns {
+		if strings.EqualFold(token, name) {
 			return true
-		}
-		if token == "" || !(token[0] == '_' || token[0] >= 'a' && token[0] <= 'z' || token[0] >= 'A' && token[0] <= 'Z') {
-			return false
-		}
-		switch strings.ToUpper(token) {
-		case "TRUE", "FALSE", "NULL", "CURRENT_TIMESTAMP", "CURRENT_DATE", "CURRENT_TIME", "DISTINCT", "ALL", "CASE", "CAST", "NOT", "EXISTS":
-			return false
 		}
 	}
 	return false

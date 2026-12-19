@@ -1,8 +1,10 @@
 package outputs
 
 import (
+	"bufio"
 	"database/sql"
 	"encoding/csv"
+	"errors"
 	"io"
 )
 
@@ -23,14 +25,20 @@ func NewCSVOutput(opts *CSVOutputOptions) *CSVOutput {
 }
 
 // Show writes one result set, including any errors buffered by encoding/csv.
-func (out *CSVOutput) Show(rows *sql.Rows) error {
+func (out *CSVOutput) Show(rows *sql.Rows) (err error) {
 	defer rows.Close()
 	cols, err := rows.Columns()
 	if err != nil {
 		return err
 	}
-	// Give each result its own buffer so a failed query cannot leak into the next.
-	writer := csv.NewWriter(out.opts.WriteTo)
+	// csv.NewWriter otherwise adopts a caller's bufio buffer. Keep unfinished
+	// records private and flush any completed writes before returning.
+	dst := out.opts.WriteTo
+	if buffered, ok := dst.(*bufio.Writer); ok {
+		dst = struct{ io.Writer }{buffered}
+		defer func() { err = errors.Join(err, buffered.Flush()) }()
+	}
+	writer := csv.NewWriter(dst)
 	writer.Comma = out.opts.Separator
 	if out.opts.WriteHeader && len(cols) > 0 {
 		if err := writer.Write(cols); err != nil {

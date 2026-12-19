@@ -63,6 +63,16 @@ func TestSubqueries(t *testing.T) {
 		success(t, file, "2\n", "-sql", query)
 	}
 	success(t, file, "1\n1\n", "-sql", "select (select count(*) from (select 1)) from stdin")
+	success(t, file, "1\n", "-sql", "select * from (select count(*))")
+	success(t, file, "1\n", "-sql", "select * from (select 1 as c0)")
+	success(t, file, "1\n2\n", "-sql", `select * from (select "c0")`)
+	success(t, file, "1\n2\n", "-sql", "select * from (select [c0])")
+	success(t, file, "1\n2\n", "-sql", "select * from (select distinct c0)")
+	success(t, file, "1\n2\n", "-sql", "select * from (select * from (select *))")
+	success(t, file, "3\n", "-sql", "select * from (select sum(c0))")
+	success(t, file, "x,1\nx,2\n", "-sql", "select * from (select 'x', c0)")
+	success(t, file, "4\n", "-sql", "select count(*) from stdin join (select c0)")
+	success(t, file, "4\n", "-sql", "select count(*) from stdin, (select c0)")
 }
 
 func TestQuotedColumnNames(t *testing.T) {

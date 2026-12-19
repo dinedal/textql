@@ -139,7 +139,9 @@ jobs:
   publish:
     if: github.ref_type == 'tag' && github.event_name == 'push'
     needs: [check, package, image]
-    concurrency: publish-release
+    concurrency:
+      group: publish-release
+      queue: max
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -160,25 +162,24 @@ jobs:
           sha256sum --check checksums.txt
           published=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
             --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name | ltrimstr("v")' | sort -V)
-          if grep -Fxq "$VERSION" <<< "$published"; then
-            echo "Version $VERSION has already been released" >&2
-            exit 1
-          fi
           latest=false
           if printf '%s\n' "$published" "$VERSION" | sort -V -C; then
             latest=true
           fi
           image=ghcr.io/${GITHUB_REPOSITORY,,}
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          for arch in amd64 arm64; do
-            docker load -i "$arch.tar"
-            docker tag "textql:$arch" "$image:$VERSION-$arch"
-            docker push "$image:$VERSION-$arch"
-          done
-          docker buildx imagetools create -t "$image:$VERSION" \
-            "$image:$VERSION-amd64" "$image:$VERSION-arm64"
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            --latest="$latest" --verify-tag --notes-file release.md *.tar.gz *.zip checksums.txt
+          # A rerun may only need to finish promoting a published image.
+          if ! grep -Fxq "$VERSION" <<< "$published"; then
+            for arch in amd64 arm64; do
+              docker load -i "$arch.tar"
+              docker tag "textql:$arch" "$image:$VERSION-$arch"
+              docker push "$image:$VERSION-$arch"
+            done
+            docker buildx imagetools create -t "$image:$VERSION" \
+              "$image:$VERSION-amd64" "$image:$VERSION-arm64"
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+              --latest="$latest" --verify-tag --notes-file release.md *.tar.gz *.zip checksums.txt
+          fi
           if [[ $latest == true ]]; then
             docker buildx imagetools create -t "$image:latest" "$image:$VERSION"
           fi

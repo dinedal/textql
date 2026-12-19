@@ -21,6 +21,7 @@ import (
 type SQLite3Storage struct {
 	db             *sql.DB
 	firstTableName string
+	firstColumns   []string
 }
 
 var _ Storage = (*SQLite3Storage)(nil)
@@ -94,6 +95,7 @@ func (s *SQLite3Storage) LoadInput(input inputs.Input) error {
 	}
 	if s.firstTableName == "" {
 		s.firstTableName = name
+		s.firstColumns = header
 	}
 	return nil
 }
@@ -160,7 +162,7 @@ func (s *SQLite3Storage) ExecuteSQLString(query string) (*sql.Rows, error) {
 	if strings.TrimSpace(query) == "" {
 		return nil, nil
 	}
-	return s.db.Query(sqlparser.Magicify(query, s.firstTableName))
+	return s.db.Query(sqlparser.Magicify(query, s.firstTableName, s.firstColumns...))
 }
 
 // Exec expands TextQL shorthand and executes a statement without returning rows.
@@ -168,7 +170,7 @@ func (s *SQLite3Storage) Exec(query string) (sql.Result, error) {
 	if strings.TrimSpace(query) == "" {
 		return nil, nil
 	}
-	return s.db.Exec(sqlparser.Magicify(query, s.firstTableName))
+	return s.db.Exec(sqlparser.Magicify(query, s.firstTableName, s.firstColumns...))
 }
 
 // SaveTo copies the database to a file using SQLite's online backup API.
