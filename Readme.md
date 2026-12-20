@@ -12,7 +12,13 @@ Result: `13`.
 
 ## Install
 
-**Linux, macOS and Windows:** download the archive for your OS and architecture from [GitHub Releases](https://github.com/dinedal/textql/releases/latest). Compare its SHA-256 against `checksums.txt`, extract it and put `textql` (`textql.exe` on Windows) on your `PATH`. Run `textql -version` to check the installation. [Debian](https://packages.debian.org/stable/textql) also packages TextQL, but may ship an older version. TextQL was [removed from Homebrew core](https://github.com/dinedal/textql/issues/145).
+**With [Homebrew](https://formulae.brew.sh/formula/textql) on macOS or Linux:**
+
+```sh
+brew install textql
+```
+
+**Linux, macOS and Windows:** download the archive for your OS and architecture from [GitHub Releases](https://github.com/dinedal/textql/releases/latest). Compare its SHA-256 against `checksums.txt`, extract it and put `textql` (`textql.exe` on Windows) on your `PATH`. Run `textql -version` to check the installation. [Debian](https://packages.debian.org/stable/textql) also packages TextQL, but may ship an older version.
 
 **With Go:** install Go 1.26 or later and a C compiler (Clang or GCC). The SQLite driver uses cgo. On macOS, the Xcode Command Line Tools include Clang.
 
