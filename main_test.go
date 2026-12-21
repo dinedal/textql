@@ -60,20 +60,25 @@ func TestCarriageReturnRecords(t *testing.T) {
 	success(t, file, "3000\n", "-sql", "count(*)")
 }
 
-func TestFlagAliases(t *testing.T) {
-	file := fixture(t, "items.csv", "qty\n6\n7\n")
-	success(t, file, "13\n", "--header", "--sql", "sum(qty)")
-	path := filepath.Join(t.TempDir(), "saved.db")
-	success(t, os.DevNull, "13\n", "-H", "-S", path, "-sql", "sum(qty)", file)
+func checkSavedInt(t *testing.T, path, query string, want int) {
+	t.Helper()
 	db, err := sql.Open("sqlite3", path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	var sum int
-	if err := db.QueryRow("select sum(qty) from items").Scan(&sum); err != nil || sum != 13 {
-		t.Fatalf("-S saved sum = %d, error = %v", sum, err)
+	var got int
+	if err := db.QueryRow(query).Scan(&got); err != nil || got != want {
+		t.Fatalf("%q on saved database: got %d, want %d, error = %v", query, got, want, err)
 	}
+}
+
+func TestFlagAliases(t *testing.T) {
+	file := fixture(t, "items.csv", "qty\n6\n7\n")
+	success(t, file, "13\n", "--header", "--sql", "sum(qty)")
+	path := filepath.Join(t.TempDir(), "saved.db")
+	success(t, os.DevNull, "13\n", "-H", "-S", path, "-sql", "sum(qty)", file)
+	checkSavedInt(t, path, "select sum(qty) from items", 13)
 	if code, out, diag := invoke(t, file, "-q", "-sql", "select missing"); code != 1 || out != "" || diag != "" {
 		t.Fatalf("-q: exit %d, stdout %q, stderr %q", code, out, diag)
 	}
@@ -120,19 +125,11 @@ func TestExitOnEmptyWithSave(t *testing.T) {
 	file := fixture(t, "items.csv", "qty\n6\n7\n")
 	script := fixture(t, "query.sql", "update stdin set qty=qty+1; select qty from stdin where qty > 8")
 	path := filepath.Join(t.TempDir(), "items.db")
-	code, _, diag := invoke(t, file, "-H", "-pretty", "-output-header", "-exit-on-empty", "-sqlfile", script, "--save-to", path)
-	if code != 3 || diag != "" {
-		t.Fatalf("empty result: exit %d, stderr %q", code, diag)
+	code, out, diag := invoke(t, file, "-H", "-pretty", "-output-header", "-exit-on-empty", "-sqlfile", script, "--save-to", path)
+	if code != 3 || !strings.Contains(out, "qty") || diag != "" {
+		t.Fatalf("empty result: exit %d, stdout %q, stderr %q", code, out, diag)
 	}
-	db, err := sql.Open("sqlite3", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	var sum int
-	if err := db.QueryRow("select sum(qty) from stdin").Scan(&sum); err != nil || sum != 15 {
-		t.Fatalf("saved sum = %d, error = %v", sum, err)
-	}
+	checkSavedInt(t, path, "select sum(qty) from stdin", 15)
 }
 
 func TestSubqueries(t *testing.T) {
