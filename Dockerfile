@@ -6,7 +6,7 @@ RUN go mod download
 COPY . .
 RUN CGO_ENABLED=1 go build -trimpath -o /textql .
 
-FROM alpine:3.24
+FROM alpine:3.25
 LABEL org.opencontainers.image.source="https://github.com/dinedal/textql"
 RUN apk add --no-cache sqlite && mkdir /data && chown 65532:65532 /data
 COPY --from=builder /textql /usr/local/bin/textql
