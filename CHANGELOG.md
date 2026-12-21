@@ -1,11 +1,11 @@
 # Changelog
 
-## Unreleased
+## 2.2.0
 
-- Read CR-delimited files without splitting quoted fields at embedded carriage returns.
-- Use `-H` for `-header`, `-q` for `-quiet` and `-S` for `-save-to`. `-h` still shows help.
-- Use `-exit-on-empty` to return status 3 when SQL produces result sets but no data rows.
-- Update the Docker runtime to Alpine 3.25.
+- Read CSV and TSV files with CR-only line endings without splitting quoted fields at embedded carriage returns. LF and CRLF still work. (#74)
+- Use `-H` for `-header`, `-q` for `-quiet` and `-S` for `-save-to`. `-h` still shows help. (#73)
+- Use `-exit-on-empty` to return status `3` when SQL produces result sets but no data rows across all statements. Headers do not count. Without this flag, empty results still return `0`. (#116)
+- Update the Docker runtime to Alpine 3.25. (#148)
 
 ## 2.1.0
 

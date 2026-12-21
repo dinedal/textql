@@ -107,8 +107,8 @@ TextQL uses [SQLite SQL](https://sqlite.org/lang.html) and provides `REGEXP` usi
 Use `-i` without a TTY for a pipe. The image includes the SQLite shell and runs as a non-root user in `/data`.
 
 ```sh
-printf '6\n7\n' | docker run --rm -i ghcr.io/dinedal/textql:2.1.0 -sql 'sum(c0)'
-docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/data" ghcr.io/dinedal/textql:2.1.0 \
+printf '6\n7\n' | docker run --rm -i ghcr.io/dinedal/textql:2.2.0 -sql 'sum(c0)'
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/data" ghcr.io/dinedal/textql:2.2.0 \
   -header -sql 'sum(qty)' orders.csv
 ```
 
