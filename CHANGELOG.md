@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Read CR-delimited files without splitting quoted fields at embedded carriage returns.
+- Use `-H` for `-header`, `-q` for `-quiet` and `-S` for `-save-to`. `-h` still shows help.
+- Use `-exit-on-empty` to return status 3 when SQL produces result sets but no data rows.
+- Update the Docker runtime to Alpine 3.25.
+
 ## 2.1.0
 
 TextQL now ships native archives for Linux and macOS (amd64 and arm64) and Windows (amd64), SHA-256 checksums, and a non-root Docker image for both Linux architectures. The binary is still named `textql`.

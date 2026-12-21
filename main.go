@@ -27,6 +27,7 @@ type options struct {
 	delimiter, outputDelimiter       string
 	header, outputHeader, pretty     bool
 	console, quiet, version          bool
+	exitOnEmpty, emptyResult         bool
 }
 
 func main() {
@@ -41,16 +42,21 @@ func run(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 	flags.StringVar(&opts.sqlFile, "sqlfile", "", "Read SQL from a file instead of -sql")
 	flags.StringVar(&opts.delimiter, "dlm", ",", "Input delimiter: a character, tab, or a hex code such as 0x7c")
 	flags.BoolVar(&opts.header, "header", false, "Use the first record as column names")
+	flags.BoolVar(&opts.header, "H", false, "Alias for -header")
 	flags.BoolVar(&opts.outputHeader, "output-header", false, "Include column names in output")
 	flags.StringVar(&opts.outputDelimiter, "output-dlm", ",", "Output delimiter: a character, tab, or a hex code such as 0x7c")
 	flags.StringVar(&opts.outputFile, "output-file", "stdout", "Write results to this file; an empty name suppresses output")
 	flags.StringVar(&opts.saveTo, "save-to", "", "Save the SQLite database to this file, replacing its contents")
+	flags.StringVar(&opts.saveTo, "S", "", "Alias for -save-to")
 	flags.BoolVar(&opts.console, "console", false, "Open the sqlite3 console after loading files and running SQL")
 	flags.BoolVar(&opts.version, "version", false, "Print the version and exit")
 	flags.BoolVar(&opts.quiet, "quiet", false, "Suppress runtime diagnostics")
+	flags.BoolVar(&opts.quiet, "q", false, "Alias for -quiet")
+	flags.BoolVar(&opts.exitOnEmpty, "exit-on-empty", false, "Exit with status 3 if all result sets are empty")
 	flags.BoolVar(&opts.pretty, "pretty", false, "Print results as a table")
 	flags.Usage = func() {
 		fmt.Fprintln(stderr, "Usage: textql [options] [[table:]path ...]")
+		fmt.Fprintln(stderr, "Long options accept one or two dashes. Use -h or --help for help.")
 		flags.PrintDefaults()
 	}
 	if err := flags.Parse(args); err != nil {
@@ -73,10 +79,13 @@ func run(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 		}
 		return 1
 	}
+	if opts.exitOnEmpty && opts.emptyResult {
+		return 3
+	}
 	return 0
 }
 
-func (opts options) execute(paths []string, stdin *os.File, stdout, stderr io.Writer) (err error) {
+func (opts *options) execute(paths []string, stdin *os.File, stdout, stderr io.Writer) (err error) {
 	if opts.sql == "" && opts.sqlFile != "" {
 		path, err := util.CleanPath(opts.sqlFile)
 		if err != nil {
@@ -214,9 +223,14 @@ func loadSource(source string, load func(*os.File, string) error) error {
 	return nil
 }
 
-func (opts options) query(db *storage.SQLite3Storage, queries []string, stdout io.Writer) (err error) {
-	var output outputs.Output
-	if opts.outputFile != "" {
+func (opts *options) query(db *storage.SQLite3Storage, queries []string, stdout io.Writer) (err error) {
+	var output interface {
+		outputs.Output
+		Empty() bool
+	}
+	if opts.outputFile == "" {
+		output = &outputs.DiscardOutput{}
+	} else {
 		separator, delimErr := util.DetermineSeparator(opts.outputDelimiter)
 		if delimErr != nil {
 			return delimErr
@@ -247,16 +261,10 @@ func (opts options) query(db *storage.SQLite3Storage, queries []string, stdout i
 		if rows == nil {
 			continue
 		}
-		if output == nil {
-			// Even discarded results can fail after the first row.
-			for rows.Next() {
-			}
-			if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-				return err
-			}
-		} else if err := output.Show(rows); err != nil {
+		if err := output.Show(rows); err != nil {
 			return err
 		}
 	}
+	opts.emptyResult = output.Empty()
 	return nil
 }

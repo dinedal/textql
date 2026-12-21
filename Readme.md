@@ -34,7 +34,11 @@ To build a checkout instead, run `CGO_ENABLED=1 go install .` at the repository 
 textql [options] [[table:]path ...]
 ```
 
-Put flags **before** paths. Each file becomes a table named after the file without its final extension. A directory loads its files in filename order, without recursing. Piped or redirected input becomes the `stdin` table and loads first. Use `table:path` to assign a name; repeat the same name to append files with matching columns in the same order.
+Put flags **before** paths. Long flags accept one or two dashes: `-header` and `--header` are equivalent. Use `-H` for headers and `-h` for help.
+
+Each file becomes a table named after the file without its final extension. A directory loads its files in filename order, without recursing. Piped or redirected input becomes the `stdin` table and loads first. Use `table:path` to assign a name; repeat the same name to append files with matching columns in the same order.
+
+Records can end with LF, CRLF or CR. A bare CR inside a quoted field remains part of the value.
 
 Without `-header`, columns are named `c0`, `c1`, and so on. With `-header`, the first record names the columns. Double-quote identifiers such as `"First Name"` and single-quote SQL strings. SQLite's `NUMERIC` affinity converts numeric-looking values, including IDs with leading zeros. Empty and whitespace-only fields become `NULL`. Short rows are padded; extra fields and empty files produce errors.
 
@@ -85,13 +89,16 @@ textql -header -console orders.csv
 | Flag | Effect |
 | --- | --- |
 | `-sql SQL`, `-sqlfile PATH` | Run inline SQL or a script containing semicolon-separated statements. |
-| `-header`, `-output-header` | Read column names from input or write them to output. |
+| `-header` (`-H`), `-output-header` | Read column names from input or write them to output. |
 | `-dlm CHAR`, `-output-dlm CHAR` | Set the input or output delimiter. Default: comma. Use `tab` or a hexadecimal UTF-8 value such as `0x7c` for a vertical bar. |
 | `-output-file PATH` | Write to a file instead of stdout. `-output-file=''` executes statements without printing results. |
 | `-pretty` | Display each result set as a table instead of CSV. |
-| `-save-to PATH`, `-console` | Save the database or open the SQLite shell. Neither requires `-sql`. |
-| `-quiet` | Suppress runtime diagnostics. Failures still return a nonzero exit status. |
-| `-version`, `-help` | Print the version or help and exit. |
+| `-save-to PATH` (`-S PATH`), `-console` | Save the database or open the SQLite shell. Neither requires `-sql`. |
+| `-quiet` (`-q`) | Suppress runtime diagnostics. Failures still return a nonzero exit status. |
+| `-exit-on-empty` | Exit with status `3` if SQL produces result sets but no data rows. |
+| `-version`, `-help` (`-h`) | Print the version or help and exit. |
+
+For scripts, `--exit-on-empty` checks rows across all statements, even with `-output-file=''`. Headers don't count. A row containing `NULL` or a count of zero still counts. Statements without result sets and save-only commands keep their normal status. TextQL finishes any requested save before returning `3`. Runtime errors return `1` and invalid flags return `2`.
 
 TextQL uses [SQLite SQL](https://sqlite.org/lang.html) and provides `REGEXP` using Go's regular expressions. For additional functions such as `stdev` and `median`, install [go-sqlite3-extension-functions](https://github.com/dinedal/go-sqlite3-extension-functions) in a trusted system library search path. The optional extension is not bundled.
 

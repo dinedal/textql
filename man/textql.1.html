@@ -90,7 +90,8 @@ name. Files sharing a table must have matching column names in the same order.</
 
 <p>Without <code>-header</code>, column names start at <code>c0</code>. SQLite numeric affinity converts
 numeric-looking fields to numbers. Empty or whitespace-only fields become NULL.
-Short records are padded; extra fields and empty inputs are errors.</p>
+Short records are padded; extra fields and empty inputs are errors.
+Records can end with LF, CRLF or CR. A bare CR in a quoted field is data.</p>
 
 <p>Use double quotes for SQL identifiers and single quotes for strings. Simple
 queries can omit SELECT and FROM; the default table is the first input.
@@ -98,6 +99,8 @@ Statements run in order. Changes affect the database, not the source files.
 Only run trusted SQL: SQLite statements can access files.</p>
 
 <h2 id="OPTIONS">OPTIONS</h2>
+
+<p>Long options accept one or two dashes, for example <code>-header</code> or <code>--header</code>.</p>
 
 <dl>
 <dt>
@@ -108,7 +111,9 @@ Only run trusted SQL: SQLite statements can access files.</p>
 <code>-sqlfile</code> <var>path</var>
 </dt>
 <dd>Read SQL from a file.</dd>
-<dt><code>-header</code></dt>
+<dt>
+<code>-header</code>, <code>-H</code>
+</dt>
 <dd>Use the first record of each input as column names.</dd>
 <dt>
 <code>-dlm</code> <var>character</var>
@@ -129,7 +134,7 @@ results without skipping statements.</dd>
 <dt><code>-pretty</code></dt>
 <dd>Print results as tables instead of CSV.</dd>
 <dt>
-<code>-save-to</code> <var>path</var>
+<code>-save-to</code> <var>path</var>, <code>-S</code> <var>path</var>
 </dt>
 <dd>Save the database after executing SQL, replacing the destination database.
 May be used without SQL.</dd>
@@ -137,11 +142,19 @@ May be used without SQL.</dd>
 <dd>Open the sqlite3 shell with the imported data, with or without SQL. Needs
 sqlite3 on PATH and does not accept piped input. Unless <code>-save-to</code> is
 specified, the database is deleted when the shell exits.</dd>
-<dt><code>-quiet</code></dt>
+<dt>
+<code>-quiet</code>, <code>-q</code>
+</dt>
 <dd>Suppress runtime diagnostics without changing the exit status.</dd>
+<dt><code>-exit-on-empty</code></dt>
+<dd>Return status 3 if SQL produces result sets but no data rows across all
+statements. Headers do not count. Suppressing output does not affect the
+result. TextQL finishes any requested save before returning this status.</dd>
 <dt><code>-version</code></dt>
 <dd>Print the version and exit.</dd>
-<dt><code>-help</code></dt>
+<dt>
+<code>-help</code>, <code>-h</code>
+</dt>
 <dd>Show usage and exit.</dd>
 </dl>
 
@@ -155,7 +168,8 @@ textql -header -save-to orders.db orders.csv
 
 <h2 id="EXIT-STATUS">EXIT STATUS</h2>
 
-<p>Zero on success, nonzero on failure.</p>
+<p>0 on success, 1 for runtime errors, 2 for invalid flags, and 3 for empty
+results with <code>-exit-on-empty</code>. Commands without result sets still succeed.</p>
 
 <h2 id="SEE-ALSO">SEE ALSO</h2>
 

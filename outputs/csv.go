@@ -10,6 +10,7 @@ import (
 
 // CSVOutput writes delimited query results.
 type CSVOutput struct {
+	rowSummary
 	opts CSVOutputOptions
 }
 
@@ -45,7 +46,7 @@ func (out *CSVOutput) Show(rows *sql.Rows) (err error) {
 			return err
 		}
 	}
-	if err := writeRows(rows, len(cols), writer.Write); err != nil {
+	if err := out.writeRows(rows, len(cols), writer.Write); err != nil {
 		return err
 	}
 	writer.Flush()

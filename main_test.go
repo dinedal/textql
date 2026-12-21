@@ -53,6 +53,88 @@ func TestQueries(t *testing.T) {
 	success(t, file, "13\n", "-header", "-sqlfile", query, "-sql", "sum(n)")
 }
 
+func TestCarriageReturnRecords(t *testing.T) {
+	// More than SQLite's column limit if the file is read as a single row.
+	file := fixture(t, "records.csv", strings.Repeat("1,2\r", 3000))
+	success(t, os.DevNull, "3000,6000\n", "-sql", "select count(*),sum(c1) from records", file)
+	success(t, file, "3000\n", "-sql", "count(*)")
+}
+
+func TestFlagAliases(t *testing.T) {
+	file := fixture(t, "items.csv", "qty\n6\n7\n")
+	success(t, file, "13\n", "--header", "--sql", "sum(qty)")
+	path := filepath.Join(t.TempDir(), "saved.db")
+	success(t, os.DevNull, "13\n", "-H", "-S", path, "-sql", "sum(qty)", file)
+	db, err := sql.Open("sqlite3", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var sum int
+	if err := db.QueryRow("select sum(qty) from items").Scan(&sum); err != nil || sum != 13 {
+		t.Fatalf("-S saved sum = %d, error = %v", sum, err)
+	}
+	if code, out, diag := invoke(t, file, "-q", "-sql", "select missing"); code != 1 || out != "" || diag != "" {
+		t.Fatalf("-q: exit %d, stdout %q, stderr %q", code, out, diag)
+	}
+	if code, _, diag := invoke(t, os.DevNull, "-h"); code != 0 || !strings.Contains(diag, "Usage:") {
+		t.Fatalf("-h: exit %d, stderr %q", code, diag)
+	}
+}
+
+func TestExitOnEmpty(t *testing.T) {
+	file := fixture(t, "items.csv", "qty\n6\n7\n")
+	const empty = "select qty from stdin where qty > 7"
+	success(t, file, "", "-header", "-sql", empty)
+	for _, tc := range []struct {
+		query string
+		args  []string
+		code  int
+		out   string
+	}{
+		{empty, nil, 3, ""},
+		{empty, []string{"-output-header"}, 3, "qty\n"},
+		{empty, []string{"-output-file="}, 3, ""},
+		{"select qty from stdin", []string{"-output-file="}, 0, ""},
+		{"select null from stdin limit 1", nil, 0, "\n"},
+		{"select count(*) from stdin where 0", nil, 0, "0\n"},
+		{"update stdin set qty=0", nil, 0, ""},
+		{empty + "; update stdin set qty=0; " + empty, nil, 3, ""},
+		{empty + "; select sum(qty) from stdin", nil, 0, "13\n"},
+		{"select sum(qty) from stdin; " + empty, nil, 0, "13\n"},
+	} {
+		args := append([]string{"-H", "--exit-on-empty", "-sql", tc.query}, tc.args...)
+		if code, out, diag := invoke(t, file, args...); code != tc.code || out != tc.out || diag != "" {
+			t.Fatalf("%q: exit %d, stdout %q, stderr %q; want %d, %q", args, code, out, diag, tc.code, tc.out)
+		}
+	}
+	for _, query := range []string{empty + "; select missing from stdin", "select 1 union all select abs(-9223372036854775808)"} {
+		code, _, diag := invoke(t, file, "-H", "-exit-on-empty", "-output-file=", "-sql", query)
+		if code != 1 || diag == "" {
+			t.Fatalf("%q: exit %d, stderr %q", query, code, diag)
+		}
+	}
+}
+
+func TestExitOnEmptyWithSave(t *testing.T) {
+	file := fixture(t, "items.csv", "qty\n6\n7\n")
+	script := fixture(t, "query.sql", "update stdin set qty=qty+1; select qty from stdin where qty > 8")
+	path := filepath.Join(t.TempDir(), "items.db")
+	code, _, diag := invoke(t, file, "-H", "-pretty", "-output-header", "-exit-on-empty", "-sqlfile", script, "--save-to", path)
+	if code != 3 || diag != "" {
+		t.Fatalf("empty result: exit %d, stderr %q", code, diag)
+	}
+	db, err := sql.Open("sqlite3", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var sum int
+	if err := db.QueryRow("select sum(qty) from stdin").Scan(&sum); err != nil || sum != 15 {
+		t.Fatalf("saved sum = %d, error = %v", sum, err)
+	}
+}
+
 func TestSubqueries(t *testing.T) {
 	file := fixture(t, "numbers.csv", "1\n2\n")
 	for _, query := range []string{

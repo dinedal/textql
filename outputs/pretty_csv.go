@@ -10,6 +10,7 @@ import (
 
 // PrettyCSVOutput renders each result set as a separate table.
 type PrettyCSVOutput struct {
+	rowSummary
 	writer      *bufio.Writer
 	writeHeader bool
 }
@@ -36,7 +37,7 @@ func (out *PrettyCSVOutput) Show(rows *sql.Rows) error {
 		table.SetAutoFormatHeaders(false)
 		table.SetHeader(cols)
 	}
-	if err := writeRows(rows, len(cols), func(record []string) error {
+	if err := out.writeRows(rows, len(cols), func(record []string) error {
 		table.Append(record)
 		return nil
 	}); err != nil {

@@ -10,10 +10,11 @@
 .P
 Piped input is loaded first as \fBstdin\fR\. Each file becomes a table named after its basename without the final extension\. Use \fBtable:path\fR to choose a table name\. Files sharing a table must have matching column names in the same order\.
 .P
-Without \fB\-header\fR, column names start at \fBc0\fR\. SQLite numeric affinity converts numeric\-looking fields to numbers\. Empty or whitespace\-only fields become NULL\. Short records are padded; extra fields and empty inputs are errors\.
+Without \fB\-header\fR, column names start at \fBc0\fR\. SQLite numeric affinity converts numeric\-looking fields to numbers\. Empty or whitespace\-only fields become NULL\. Short records are padded; extra fields and empty inputs are errors\. Records can end with LF, CRLF or CR\. A bare CR in a quoted field is data\.
 .P
 Use double quotes for SQL identifiers and single quotes for strings\. Simple queries can omit SELECT and FROM; the default table is the first input\. Statements run in order\. Changes affect the database, not the source files\. Only run trusted SQL: SQLite statements can access files\.
 .SH "OPTIONS"
+Long options accept one or two dashes, for example \fB\-header\fR or \fB\-\-header\fR\.
 .TP
 \fB\-sql\fR \fISQL\fR
 Run semicolon\-separated SQL statements\. Takes precedence over \fB\-sqlfile\fR\.
@@ -21,7 +22,7 @@ Run semicolon\-separated SQL statements\. Takes precedence over \fB\-sqlfile\fR\
 \fB\-sqlfile\fR \fIpath\fR
 Read SQL from a file\.
 .TP
-\fB\-header\fR
+\fB\-header\fR, \fB\-H\fR
 Use the first record of each input as column names\.
 .TP
 \fB\-dlm\fR \fIcharacter\fR
@@ -39,19 +40,22 @@ Write to a file instead of standard output\. An empty filename suppresses result
 \fB\-pretty\fR
 Print results as tables instead of CSV\.
 .TP
-\fB\-save\-to\fR \fIpath\fR
+\fB\-save\-to\fR \fIpath\fR, \fB\-S\fR \fIpath\fR
 Save the database after executing SQL, replacing the destination database\. May be used without SQL\.
 .TP
 \fB\-console\fR
 Open the sqlite3 shell with the imported data, with or without SQL\. Needs sqlite3 on PATH and does not accept piped input\. Unless \fB\-save\-to\fR is specified, the database is deleted when the shell exits\.
 .TP
-\fB\-quiet\fR
+\fB\-quiet\fR, \fB\-q\fR
 Suppress runtime diagnostics without changing the exit status\.
+.TP
+\fB\-exit\-on\-empty\fR
+Return status 3 if SQL produces result sets but no data rows across all statements\. Headers do not count\. Suppressing output does not affect the result\. TextQL finishes any requested save before returning this status\.
 .TP
 \fB\-version\fR
 Print the version and exit\.
 .TP
-\fB\-help\fR
+\fB\-help\fR, \fB\-h\fR
 Show usage and exit\.
 .SH "EXAMPLES"
 .nf
@@ -61,6 +65,6 @@ textql \-header \-dlm tab \-sqlfile report\.sql data\.tsv
 textql \-header \-save\-to orders\.db orders\.csv
 .fi
 .SH "EXIT STATUS"
-Zero on success, nonzero on failure\.
+0 on success, 1 for runtime errors, 2 for invalid flags, and 3 for empty results with \fB\-exit\-on\-empty\fR\. Commands without result sets still succeed\.
 .SH "SEE ALSO"
 sqlite3(1), \fIhttps://github\.com/dinedal/textql\fR
