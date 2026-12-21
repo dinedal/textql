@@ -36,7 +36,7 @@ func NewCSVInput(opts *CSVInputOptions) (*CSVInput, error) {
 	if string(prefix) == "\ufeff" {
 		source.Discard(3)
 	}
-	reader := csv.NewReader(source)
+	reader := csv.NewReader(&recordReader{source: source, separator: string(opts.Separator)})
 	reader.FieldsPerRecord = -1
 	reader.Comma = opts.Separator
 	reader.LazyQuotes = true
@@ -61,6 +61,63 @@ func NewCSVInput(opts *CSVInputOptions) (*CSVInput, error) {
 		}
 	}
 	return input, nil
+}
+
+// encoding/csv only splits records at LF. Translate bare CR in place, but
+// leave field contents (including quoted CRs) to the CSV decoder.
+type recordReader struct {
+	source    io.Reader
+	separator string
+	matched   int // bytes of a UTF-8 separator, possibly split across reads
+	state     fieldState
+}
+
+type fieldState uint8
+
+const (
+	fieldStart fieldState = iota
+	unquoted
+	quoted
+	afterQuote
+)
+
+func (r *recordReader) Read(p []byte) (int, error) {
+	n, err := r.source.Read(p)
+	for i, c := range p[:n] {
+		if r.matched > 0 && c != r.separator[r.matched] {
+			// A partial separator was field data, not a boundary.
+			r.matched = 0
+			if r.state == afterQuote {
+				r.state = quoted
+			} else {
+				r.state = unquoted
+			}
+		}
+		switch {
+		case r.state == quoted:
+			if c == '"' {
+				r.state = afterQuote
+			}
+		case c == r.separator[r.matched]:
+			r.matched++
+			if r.matched == len(r.separator) {
+				r.matched = 0
+				r.state = fieldStart
+			}
+		case c == '\r' || c == '\n':
+			// A split CRLF can become two LFs; csv skips blank lines.
+			if c == '\r' && (i+1 == n || p[i+1] != '\n') {
+				p[i] = '\n'
+			}
+			r.state = fieldStart
+		case r.state == afterQuote || (r.state == fieldStart && c == '"'):
+			// LazyQuotes accepts both doubled and bare quotes inside a field.
+			r.state = quoted
+		default:
+			r.state = unquoted
+		}
+	}
+	return n, err
 }
 
 // Name returns the base filename, or "pipe" for non-file streams.

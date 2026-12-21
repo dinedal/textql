@@ -193,6 +193,30 @@ func TestShortCSVInput(t *testing.T) {
 	}
 }
 
+func TestCSVRecordEndings(t *testing.T) {
+	// Force split CRLFs, escaped quotes and UTF-8 separators across reads.
+	for _, sep := range []rune{',', '\t', '£'} {
+		data := strings.ReplaceAll("\ufeff\"name\",note\rAda,\"one\rtwo\"\r\nGrace,\"say \"\"hi\"\"\rthen\nbye\"\nJo,6\" tall\rBob,last", ",", string(sep))
+		for _, src := range []io.Reader{strings.NewReader(data), iotest.OneByteReader(strings.NewReader(data))} {
+			input, err := NewCSVInput(&CSVInputOptions{ReadFrom: src, HasHeader: true, Separator: sep})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := input.Header(); !reflect.DeepEqual(got, []string{"name", "note"}) {
+				t.Fatalf("separator %q: header %q", sep, got)
+			}
+			for _, want := range [][]string{{"Ada", "one\rtwo"}, {"Grace", "say \"hi\"\rthen\nbye"}, {"Jo", `6" tall`}, {"Bob", "last"}} {
+				if got, err := input.ReadRecord(); err != nil || !reflect.DeepEqual(got, want) {
+					t.Fatalf("separator %q: got %q, %v; want %q", sep, got, err, want)
+				}
+			}
+			if _, err := input.ReadRecord(); err != io.EOF {
+				t.Fatalf("expected EOF, got %v", err)
+			}
+		}
+	}
+}
+
 func TestCSVInputReadFailure(t *testing.T) {
 	broken, w := io.Pipe()
 	want := errors.New("read interrupted")
