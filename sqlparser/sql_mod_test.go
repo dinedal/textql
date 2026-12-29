@@ -19,6 +19,8 @@ func TestMagicifyPreservesSQLite(t *testing.T) {
 		`SELECT * FROM (SELECT true c0, false c1)`,
 		`SELECT * FROM (SELECT current_date d, current_timestamp t, current_time h)`,
 		`SELECT * FROM (SELECT 'a' COLLATE nocase)`,
+		`SELECT * FROM (SELECT 1, sum(1) OVER w WINDOW w AS (ORDER BY 1))`,
+		`SELECT count(*) FROM (SELECT 1 window)`,
 		`SELECT count(*) FROM source JOIN (SELECT 1)`,
 		`SELECT (SELECT count(*) FROM (SELECT 1)) FROM source`,
 		`SELECT 'unfinished`,
@@ -40,6 +42,13 @@ func TestMagicifyShorthand(t *testing.T) {
 		{`count(*) from (select *)`, `SELECT count(*) from (select * FROM "a]""b")`},
 		{`select * FROM (select x LIMIT 2) AS t`, `select * FROM (select x FROM "a]""b" LIMIT 2) AS t`},
 		{`row_number() OVER (ORDER BY x) AS n`, `SELECT row_number() OVER (ORDER BY x) AS n FROM "a]""b"`},
+		{`n, sum(n) OVER w WINDOW w AS (ORDER BY n)`, `SELECT n, sum(n) OVER w FROM "a]""b" WINDOW w AS (ORDER BY n)`},
+		{`SELECT n, sum(n) OVER w /* note */ WINDOW /* c */ "w" AS (ORDER BY n) ORDER BY n DESC LIMIT 2`, `SELECT n, sum(n) OVER w FROM "a]""b" /* note */ WINDOW /* c */ "w" AS (ORDER BY n) ORDER BY n DESC LIMIT 2`},
+		{`SELECT * FROM (SELECT n, sum(n) OVER w WINDOW w AS (ORDER BY n))`, `SELECT * FROM (SELECT n, sum(n) OVER w FROM "a]""b" WINDOW w AS (ORDER BY n))`},
+		{`SELECT window`, `SELECT window FROM "a]""b"`},
+		{`SELECT window AS x`, `SELECT window AS x FROM "a]""b"`},
+		{`SELECT n window`, `SELECT n window FROM "a]""b"`},
+		{`SELECT n AS window`, `SELECT n AS window FROM "a]""b"`},
 	} {
 		if got := Magicify(tt.sql, `a]"b`); got != tt.want {
 			t.Errorf("Magicify(%q) = %q, want %q", tt.sql, got, tt.want)

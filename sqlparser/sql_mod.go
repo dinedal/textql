@@ -71,7 +71,8 @@ func Expand(sql, tableName string, resolves func(string) bool) string {
 					current.from, current.done = true, true
 				}
 			case strings.EqualFold(token, "where"), strings.EqualFold(token, "group"), strings.EqualFold(token, "having"),
-				strings.EqualFold(token, "order"), strings.EqualFold(token, "limit"), token == ")", token == ";":
+				strings.EqualFold(token, "order"), strings.EqualFold(token, "limit"), token == ")", token == ";",
+				prev != "" && strings.EqualFold(token, "window") && startsWindowClause(sql[pos+len(token):]):
 				if !current.done && current.source {
 					if depth == 0 {
 						fromAt = lastEnd
@@ -216,7 +217,7 @@ func constant(token string) bool {
 }
 
 func columnReference(before, token, after string) bool {
-	if token == "" || after == "(" || strings.EqualFold(before, "as") || strings.EqualFold(before, "collate") {
+	if token == "" || after == "(" || strings.EqualFold(before, "as") || strings.EqualFold(before, "collate") || strings.EqualFold(before, "over") {
 		return false
 	}
 	if token == "*" {
@@ -234,4 +235,33 @@ func columnReference(before, token, after string) bool {
 	}
 	_, keyword := keywords[strings.ToLower(token)]
 	return !keyword && !constant(token) && !strings.EqualFold(token, "collate")
+}
+
+// SQLite treats WINDOW as a clause only before "<name> AS ("; bare window
+// remains usable as a column name or alias.
+func startsWindowClause(rest string) bool {
+	step := 0
+	for _, token := range sqlTokens(rest) {
+		if token == "" {
+			return false
+		}
+		switch step {
+		case 0:
+			switch token[0] {
+			case '"', '`', '[':
+			default:
+				if !wordByte(token[0]) || token[0] >= '0' && token[0] <= '9' {
+					return false
+				}
+			}
+		case 1:
+			if !strings.EqualFold(token, "as") {
+				return false
+			}
+		case 2:
+			return token == "("
+		}
+		step++
+	}
+	return false
 }
