@@ -183,6 +183,23 @@ func TestSQLiteBindingsInDerivedTables(t *testing.T) {
 	}
 }
 
+func TestWindowClauseShorthand(t *testing.T) {
+	file := fixture(t, "numbers.csv", "n\n1\n2\n3\n")
+	for _, query := range []string{
+		"select n, sum(n) over w window w as (order by n)",
+		"n, sum(n) over w window w as (order by n)",
+		"select * from (select n, sum(n) over w window w as (order by n))",
+	} {
+		success(t, file, "1,1\n2,3\n3,6\n", "-header", "-sql", query)
+	}
+	success(t, file, "3,6\n2,3\n", "-header", "-sql", "select n, sum(n) over w window w as (order by n) order by n desc limit 2")
+	success(t, file, "1,1\n", "-header", "-sql", "select * from (select 1, sum(1) over w window w as (order by 1))")
+	winCol := fixture(t, "window.csv", "window\n4\n5\n")
+	success(t, winCol, "4\n5\n", "-header", "-sql", "select window")
+	success(t, file, "1\n2\n3\n", "-header", "-sql", "select n window")
+	success(t, file, "1\n2\n3\n", "-header", "-sql", "select n as window")
+}
+
 func TestQuotedColumnNames(t *testing.T) {
 	file := fixture(t, "source.csv", "Parent First Name,Parent Email,Student Email\nAda,a@x,a@x\nGrace,g@x,s@x\n")
 	query := `SELECT trim("Parent First Name"), "Parent Email" NOT IN (SELECT "Student Email" FROM source) AS notin FROM source`
